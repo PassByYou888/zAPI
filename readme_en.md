@@ -1,3 +1,21 @@
+# ⚠️ IMPORTANT: zAPI Has Been Upgraded to LingoFuse
+
+**The zAPI codebase remains available, but active development has moved to LingoFuse. All new features, Agent communication enhancements, and long-term support are now hosted at:**
+
+## 🚀 [LingoFuse — Neural Communication Foundation for the Agent Era](https://github.com/PassByYou888/LingoFuse)
+
+LingoFuse builds on zAPI's cross-language RPC core with:
+- **Dynamic Agent Communication** (`LF_Generate_AppName` + `LF_BindApp`)
+- **Ordered Streaming Notifications** (`LF_Sequenced_Notify`)
+- **Deployment Mode** (unordered startup) + **Overlap Connections** (multi-app colocation)
+- Enhanced **AI code generation toolchain** (Pascal → structured IR → polyglot clients)
+- Cross-platform **HTTP Bridge (bridge.py)** — raw binary passthrough, higher performance
+
+👉 **Visit the LingoFuse repository now:**
+**[https://github.com/PassByYou888/LingoFuse](https://github.com/PassByYou888/LingoFuse)**
+
+---
+
 # zAPI — Make All Programming Languages Talk on Equal Terms
 
 **zAPI** is a **cross-language RPC framework** based on **pure C ABI**, enabling services written in 10+ languages — C++, Python, Go, Rust, Java, C#, Pascal, PHP, Node.js, and more — to call each other as easily as calling local functions.
