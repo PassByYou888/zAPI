@@ -1,3 +1,21 @@
+# ⚠️ 重要公告：zAPI 已升级为 LingoFuse
+
+**zAPI 代码库继续可用，但已停止新特性开发。所有新功能、智能体通讯增强及长期支持已迁移至：**
+
+## 🚀 [LingoFuse — 智能体时代的神经网络通讯地基](https://github.com/PassByYou888/LingoFuse)
+
+LingoFuse 在 zAPI 的跨语言 RPC 核心之上，新增：
+- **动态智能体通讯**（`LF_Generate_AppName` + `LF_BindApp`）
+- **流式有序通知**（`LF_Sequenced_Notify`）
+- **部署模式（节点无序启动）**、**重叠连接（多应用共址）**
+- 更完善的 **AI 代码生成工具链**（Pascal → 结构体 → 多语言客户端）
+- 标准化了全平台 **HTTP 桥接器（bridge.py）**，分布式的json进来被纯二进制转发，性能更强
+
+👉 **立即前往 LingoFuse 仓库体验新版本：**
+**[https://github.com/PassByYou888/LingoFuse](https://github.com/PassByYou888/LingoFuse)**
+
+---
+
 # zAPI — 让所有编程语言平等对话
 
 **zAPI** 是一个基于 **纯 C ABI** 的跨语言 RPC 框架，让 C++、Python、Go、Rust、Java、C#、Pascal、PHP、Node.js 等 10+ 种语言编写的服务能够互相调用，就像调用本地函数一样简单。
