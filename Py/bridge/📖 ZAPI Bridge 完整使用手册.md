@@ -159,7 +159,7 @@ DLL-Build/
 **Windows（PowerShell）**：
 
 ```powershell
-cd D:\CoreLibrary\API_Hub_Tool\DLL-Build\Py\bridge
+cd <core-lib>\API_Hub_Tool\DLL-Build\Py\bridge
 $env:PATH = "..\..\Binary;" + $env:PATH
 python zapi_bridge.py
 ```

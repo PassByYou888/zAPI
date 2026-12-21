@@ -88,7 +88,7 @@ DLL-Build/
 ### Windows（PowerShell）
 
 ```powershell
-cd D:\CoreLibrary\API_Hub_Tool\DLL-Build\Py\node
+cd <core-lib>\API_Hub_Tool\DLL-Build\Py\node
 $env:PATH = "..\..\Binary;" + $env:PATH
 python gateway.py --port 8080 --endpoint ipc:gateway
 ```

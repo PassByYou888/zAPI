@@ -231,7 +231,7 @@ await notifyRemote('AuditService', 'log', ['USER_LOGIN', userId, timestamp]);
 
 ---
 
-## 五、性能测试数据（实测环境：Intel i7-12700H / Windows 11 / Node 20）
+## 五、性能测试数据（实测环境：x86-64 CPU / Windows 11 / Node 20）
 
 | 调用链路 | 平均延迟 (p50) | p99 延迟 | 最大吞吐量 (req/s) |
 | :--- | :--- | :--- | :--- |

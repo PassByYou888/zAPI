@@ -66,7 +66,7 @@ Py/
 
 ```bash
 # 切换到 Py 目录
-cd D:\CoreLibrary\API_Hub_Tool\DLL-Build\Py
+cd <core-lib>\API_Hub_Tool\DLL-Build\Py
 
 # 运行 hello_world 示例
 python -m examples.basic.hello_world
@@ -78,8 +78,8 @@ python -m examples.basic.hello_world
 
 **Windows (PowerShell)**：
 ```powershell
-$env:PYTHONPATH = "D:\CoreLibrary\API_Hub_Tool\DLL-Build\Py"
-python D:\CoreLibrary\API_Hub_Tool\DLL-Build\Py\examples\basic\hello_world.py
+$env:PYTHONPATH = "<core-lib>\API_Hub_Tool\DLL-Build\Py"
+python <core-lib>\API_Hub_Tool\DLL-Build\Py\examples\basic\hello_world.py
 ```
 
 **Linux / macOS**：

@@ -68,7 +68,7 @@ rust/
 `src/main.rs` 是一个综合测试入口，会自动运行 `test_runner` 模块中的所有测试用例，包括本地调用、远程 IPC 调用、通知等。适合快速验证环境是否正常。
 
 ```bash
-cd D:\CoreLibrary\API_Hub_Tool\DLL-Build\rust
+cd <core-lib>\API_Hub_Tool\DLL-Build\rust
 cargo run
 ```
 
@@ -170,7 +170,7 @@ cargo run --example <示例名>
 运行以下命令快速验证：
 
 ```bash
-cd D:\CoreLibrary\API_Hub_Tool\DLL-Build\rust
+cd <core-lib>\API_Hub_Tool\DLL-Build\rust
 cargo run
 ```
 

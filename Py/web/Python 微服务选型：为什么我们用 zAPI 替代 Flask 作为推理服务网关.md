@@ -143,7 +143,7 @@ if __name__ == '__main__':
 
 ## 四、性能实测数据
 
-**测试环境：** Intel Xeon Gold 6248 @ 2.50GHz / Python 3.10 / PyTorch 2.0 / ResNet-50 推理
+**测试环境：** 多核 x86-64 CPU / Python 3.10 / PyTorch 2.0 / ResNet-50 推理
 
 | 场景 | 并发数 | Flask + Gunicorn (4 Workers) | zAPI (IPC 模式) |
 | :--- | :--- | :--- | :--- |

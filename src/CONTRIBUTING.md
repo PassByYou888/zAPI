@@ -25,7 +25,7 @@ lazbuild z_api_hub.lpi
 ## Windows 构建
 
 1. 安装 Lazarus（https://www.lazarus-ide.org）
-2. **将 Lazarus 安装目录（如 `C:\lazarus`）加入系统 `PATH` 环境变量**
+2. **将 Lazarus 安装目录（如 `<Lazarus>`）加入系统 `PATH` 环境变量**
    - 打开 **系统属性** → **高级** → **环境变量** → 编辑 `Path` → 添加 Lazarus 目录
 3. 验证：`lazbuild --version`
 4. 在 `src/` 目录下执行：

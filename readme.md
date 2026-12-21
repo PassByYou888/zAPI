@@ -221,7 +221,7 @@ lazbuild z_api_hub.lpi
 
 ## 📊 性能数据
 
-**测试环境：** Intel Xeon Gold 6248 / 32GB RAM / Ubuntu 22.04
+**测试环境：** 多核 x86-64 CPU / 32GB RAM / Ubuntu 22.04
 
 - 同机 IPC（命名管道） — 平均延迟（p50）**< 0.8 ms**，最大吞吐量 ~12,000 req/s；适用场景：单机微服务、边缘计算
 - 本地 TCP 回环 — 平均延迟（p50）~2.5 ms，最大吞吐量 ~6,500 req/s；适用场景：开发测试环境
