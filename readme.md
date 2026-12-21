@@ -68,19 +68,17 @@ int main() {
 
 ## 🚀 核心特性
 
-| 特性 | 说明 |
-|------|------|
-| **🌍 10+ 语言绑定** | C++、Python、Go、Rust、Java、C#、Pascal、VB.NET、PHP、Node.js、Web.js — 开箱即用 |
-| **⚡ 高性能** | IPC 模式延迟 < 1ms，吞吐量 10,000+ 请求/秒 |
-| **🔌 双通信模式** | TCP（跨机器）+ IPC（同机微秒级延迟） |
-| **🔄 自动服务发现** | 基于 C4 服务网格，自动注册、发现、负载均衡 |
-| **🛡️ 容错与重连** | 断线自动重连，服务自动重新注册 |
-| **🧵 全线程安全** | 所有 API 均支持并发调用 |
-| **📦 零拷贝传输** | 直接访问内部缓冲区，极致性能 |
-| **🎯 两种调用模式** | 请求-响应（Call）+ 单向通知（Notify） |
-| **🔧 动态注销 API** | `API_UnReg` —— 运行时移除 API，自动广播至所有对等节点（约 3 秒传播） |
-| **⚙️ 运行时配置** | `API_SetOption` —— 动态调整认证密码、等待连接、IPC 线程池等参数，无需重启 |
-| **🔧 零配置启动** | 首次运行自动生成配置文件，无需重新编译即可调优 |
+- **🌍 10+ 语言绑定** — C++、Python、Go、Rust、Java、C#、Pascal、VB.NET、PHP、Node.js、Web.js — 开箱即用
+- **⚡ 高性能** — IPC 模式延迟 < 1ms，吞吐量 10,000+ 请求/秒
+- **🔌 双通信模式** — TCP（跨机器）+ IPC（同机微秒级延迟）
+- **🔄 自动服务发现** — 基于 C4 服务网格，自动注册、发现、负载均衡
+- **🛡️ 容错与重连** — 断线自动重连，服务自动重新注册
+- **🧵 全线程安全** — 所有 API 均支持并发调用
+- **📦 零拷贝传输** — 直接访问内部缓冲区，极致性能
+- **🎯 两种调用模式** — 请求-响应（Call）+ 单向通知（Notify）
+- **🔧 动态注销 API** — `API_UnReg` —— 运行时移除 API，自动广播至所有对等节点（约 3 秒传播）
+- **⚙️ 运行时配置** — `API_SetOption` —— 动态调整认证密码、等待连接、IPC 线程池等参数，无需重启
+- **🔧 零配置启动** — 首次运行自动生成配置文件，无需重新编译即可调优
 
 ---
 
@@ -91,20 +89,18 @@ zAPI 支持两种集成方式：
 - **原生 FFI 绑定** —— 语言可以直接通过 FFI 加载 C 动态库（C、C++、Python、Go、Rust、Java、C#、Pascal、VB.NET）。
 - **HTTP 网关（ZAPI Bridge）** —— 无法直接加载 C 库的语言，通过轻量级 HTTP → zAPI 网关接入（PHP、Node.js、Web.js 以及任何支持 HTTP 的语言）。
 
-| 语言 | 集成方式 | 文档 | 示例 |
-|------|----------|------|------|
-| **C++** | 原生 FFI（RAII） | [📖 使用指南](./C++/API%20Hub%20Tool%20C++%20使用指南.md) | [7 个示例](./C++) |
-| **C** | 原生 FFI（显式加载） | [📖 使用指南](./C++/API%20Hub%20Tool%20C%20语言使用指南.md) | [7 个示例](./C++) |
-| **Python** | 原生 FFI（`ctypes` + `@expose`） | [📖 完整指南](./Py/从零到一，掌握多语言互调.md) | [20+ 示例](./Py/examples/) |
-| **Go** | 原生 FFI（CGO） | [📖 完整指南](./Go/API%20Hub%20for%20Go%20从零到一掌握多语言互调.md) | [14 个示例](./Go/demos/) |
-| **Rust** | 原生 FFI（`libloading` + RAII） | [📖 使用指南](./rust/zAPI%20Rust%20使用指南.md) | [14 个示例](./rust/examples/) |
-| **Java** | 原生 FFI（JNA + AutoCloseable） | [📖 使用指南](./java/API%20Hub%20Java%20使用指南.md) | [4 个示例](./java/demo/) |
-| **C#** | 原生 FFI（P/Invoke + .NET 8+） | [📖 完整指南](./C%23/API%20Hub%20Tool%20for%20C%23%20—%20完整使用指南.md) | [7 个示例](./C%23/) |
-| **VB.NET** | 原生 FFI（P/Invoke） | [📖 使用指南](./VB.NET/老哥别卷了,%20你的%20VB.NET%20代码今天开始全栈通杀.md) | [5 个示例](./VB.NET/) |
-| **Pascal (Delphi/FPC)** | 原生 FFI（`external` 自动加载） | [📖 完整指南](./pascal/API%20Hub%20Tool%20for%20Pascal.md) | [3 个示例](./pascal/) |
-| **PHP** | HTTP 网关（ZAPI Bridge） | [📖 Bridge 完整手册](./Py/bridge/📖%20ZAPI%20Bridge%20完整使用手册.md) | [PHP 客户端](./Py/bridge/PHP/) |
-| **Node.js v2.0** | HTTP 网关（ZAPI Bridge） | [📖 Bridge 完整手册](./Py/bridge/📖%20ZAPI%20Bridge%20完整使用手册.md) | [Node.js 客户端](./Py/bridge/node.js/) |
-| **Web.js (浏览器)** | HTTP 网关（ZAPI Bridge） | [📖 js_api 使用指南](./Py/web/js_api.py%20使用指南.md) | [js_api 示例](./Py/web/js_api.py) |
+- **C++** — 原生 FFI（RAII）；文档：[📖 使用指南](./C++/API%20Hub%20Tool%20C++%20使用指南.md)；示例：[7 个示例](./C++)
+- **C** — 原生 FFI（显式加载）；文档：[📖 使用指南](./C++/API%20Hub%20Tool%20C%20语言使用指南.md)；示例：[7 个示例](./C++)
+- **Python** — 原生 FFI（`ctypes` + `@expose`）；文档：[📖 完整指南](./Py/从零到一，掌握多语言互调.md)；示例：[20+ 示例](./Py/examples/)
+- **Go** — 原生 FFI（CGO）；文档：[📖 完整指南](./Go/API%20Hub%20for%20Go%20从零到一掌握多语言互调.md)；示例：[14 个示例](./Go/demos/)
+- **Rust** — 原生 FFI（`libloading` + RAII）；文档：[📖 使用指南](./rust/zAPI%20Rust%20使用指南.md)；示例：[14 个示例](./rust/examples/)
+- **Java** — 原生 FFI（JNA + AutoCloseable）；文档：[📖 使用指南](./java/API%20Hub%20Java%20使用指南.md)；示例：[4 个示例](./java/demo/)
+- **C#** — 原生 FFI（P/Invoke + .NET 8+）；文档：[📖 完整指南](./C%23/API%20Hub%20Tool%20for%20C%23%20—%20完整使用指南.md)；示例：[7 个示例](./C%23/)
+- **VB.NET** — 原生 FFI（P/Invoke）；文档：[📖 使用指南](./VB.NET/老哥别卷了,%20你的%20VB.NET%20代码今天开始全栈通杀.md)；示例：[5 个示例](./VB.NET/)
+- **Pascal (Delphi/FPC)** — 原生 FFI（`external` 自动加载）；文档：[📖 完整指南](./pascal/API%20Hub%20Tool%20for%20Pascal.md)；示例：[3 个示例](./pascal/)
+- **PHP** — HTTP 网关（ZAPI Bridge）；文档：[📖 Bridge 完整手册](./Py/bridge/📖%20ZAPI%20Bridge%20完整使用手册.md)；示例：[PHP 客户端](./Py/bridge/PHP/)
+- **Node.js v2.0** — HTTP 网关（ZAPI Bridge）；文档：[📖 Bridge 完整手册](./Py/bridge/📖%20ZAPI%20Bridge%20完整使用手册.md)；示例：[Node.js 客户端](./Py/bridge/node.js/)
+- **Web.js (浏览器)** — HTTP 网关（ZAPI Bridge）；文档：[📖 js_api 使用指南](./Py/web/js_api.py%20使用指南.md)；示例：[js_api 示例](./Py/web/js_api.py)
 
 > **Node.js v2.0** 现已改用 **ZAPI Bridge** —— 一个轻量级 Python HTTP 网关，提供完整的双向跨语言调用能力，无需原生依赖。详细说明见 [Bridge 完整手册](./Py/bridge/📖%20ZAPI%20Bridge%20完整使用手册.md)。
 
@@ -118,11 +114,9 @@ zAPI 支持两种集成方式：
 
 从 [Releases](https://github.com/PassByYou888/zAPI/releases) 下载对应平台的动态库：
 
-| 平台 | 核心库 | IPC 依赖 |
-|------|--------|----------|
-| Windows 64-bit | `z_api_hub64.dll` | `z_ipc_64.dll` |
-| Linux | `libz_api_hub.so` | `libz_ipc.so` |
-| macOS | `libz_api_hub.dylib` | `libz_ipc.dylib` |
+- **Windows 64-bit** — 核心库 `z_api_hub64.dll`，IPC 依赖 `z_ipc_64.dll`
+- **Linux** — 核心库 `libz_api_hub.so`，IPC 依赖 `libz_ipc.so`
+- **macOS** — 核心库 `libz_api_hub.dylib`，IPC 依赖 `libz_ipc.dylib`
 
 ### 第二步：用 Python 写一个服务
 
@@ -208,11 +202,10 @@ php client.php
 
 该指南涵盖：
 
-| 平台 | 构建方式 |
-|------|----------|
-| **Windows** | 安装 Lazarus → `lazbuild z_api_hub.lpi` |
-| **Linux（有 Lazarus 包）** | 包管理器安装 Lazarus → `lazbuild z_api_hub.lpi` |
-| **Linux（无 Lazarus / FPC 版本过低）** | 手动编译 `lazbuild`（使用 FPC 3.3.1）→ 构建 zAPI |
+- 平台 — 构建方式
+- **Windows** — 安装 Lazarus → `lazbuild z_api_hub.lpi`
+- **Linux（有 Lazarus 包）** — 包管理器安装 Lazarus → `lazbuild z_api_hub.lpi`
+- **Linux（无 Lazarus / FPC 版本过低）** — 手动编译 `lazbuild`（使用 FPC 3.3.1）→ 构建 zAPI
 
 **构建核心命令（前提：已安装 Lazarus 且 FPC ≥ 3.2.2）**：
 
@@ -230,20 +223,16 @@ lazbuild z_api_hub.lpi
 
 **测试环境：** Intel Xeon Gold 6248 / 32GB RAM / Ubuntu 22.04
 
-| 通信模式 | 平均延迟 (p50) | 最大吞吐量 | 适用场景 |
-|----------|----------------|------------|----------|
-| 同机 IPC（命名管道） | **< 0.8 ms** | ~12,000 req/s | 单机微服务、边缘计算 |
-| 本地 TCP 回环 | ~2.5 ms | ~6,500 req/s | 开发测试环境 |
-| 跨机器局域网 TCP | ~5-15 ms | 受带宽限制 | 生产环境分布式部署 |
+- 同机 IPC（命名管道） — 平均延迟（p50）**< 0.8 ms**，最大吞吐量 ~12,000 req/s；适用场景：单机微服务、边缘计算
+- 本地 TCP 回环 — 平均延迟（p50）~2.5 ms，最大吞吐量 ~6,500 req/s；适用场景：开发测试环境
+- 跨机器局域网 TCP — 平均延迟（p50）~5-15 ms，最大吞吐量 受带宽限制；适用场景：生产环境分布式部署
 
 **对比参照：**
 
-| 方案 | 典型延迟 | 相对开销 |
-|------|----------|----------|
-| zAPI (IPC) | < 1 ms | 基准 |
-| zAPI (TCP) | ~2-3 ms | +2-3 ms |
-| gRPC (TCP) | ~5-8 ms | +4-6 ms |
-| HTTP REST (JSON) | ~10-20 ms | +9-18 ms |
+- zAPI (IPC) — 典型延迟 < 1 ms，相对开销 基准
+- zAPI (TCP) — 典型延迟 ~2-3 ms，相对开销 +2-3 ms
+- gRPC (TCP) — 典型延迟 ~5-8 ms，相对开销 +4-6 ms
+- HTTP REST (JSON) — 典型延迟 ~10-20 ms，相对开销 +9-18 ms
 
 **性能优势来源：**
 1. **零拷贝数据传递：** `API_GetBuffer()` 直接返回内部指针，无二次复制。
@@ -267,15 +256,7 @@ lazbuild z_api_hub.lpi
 
 **任意语言的客户端可以调用任意语言的服务端：**
 
-| 服务端 ↓ / 客户端 → | C++ | Python | Go | Rust | Java | C# | Pascal | PHP | Node | Web |
-|---------------------|-----|--------|-----|------|------|-----|--------|-----|------|-----|
-| **C++** | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| **Python** | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| **Go** | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| **Rust** | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| **Java** | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| **C#** | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| **Pascal** | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+**任意组合均可用（✅）**：服务端支持 C++、Python、Go、Rust、Java、C#、Pascal；客户端支持 C++、Python、Go、Rust、Java、C#、Pascal、PHP、Node、Web；7 类服务端 × 10 类客户端共 70 种组合全部支持。
 
 > PHP 和 Node.js 客户端通过 ZAPI Bridge（HTTP 网关）与所有服务通信。
 
@@ -283,35 +264,31 @@ lazbuild z_api_hub.lpi
 
 ## 📂 项目结构
 
-```
-zAPI/
-├── Binary/                # 动态库和可执行文件
-│   ├── z_api_hub64.dll    # 核心动态库
-│   └── z_ipc_64.dll       # IPC 支持库
-├── src/                   # ⭐ 核心源码和构建脚本
-│   ├── z_api_hub.lpi      # 主项目文件（构建动态库）
-│   ├── CONTRIBUTING.md    # 完整构建指南
-│   └── ...
-├── C++/                   # C/C++ 绑定 + 示例
-├── Py/                    # Python 绑定 + 20+ 示例
-│   ├── api_hub/           # Python 核心绑定
-│   ├── bridge/            # 🌉 ZAPI Bridge（PHP/Node.js/Pascal HTTP 网关）
-│   │   ├── PHP/           # PHP 客户端库
-│   │   ├── node.js/       # Node.js 客户端库（v2.0）
-│   │   └── pascal/        # Pascal Bridge 示例
-│   ├── cross/             # ⭐ 跨语言 Cross Demo（多语言负载均衡演示）
-│   │   ├── nodejs/        # Node.js 客户端示例
-│   │   └── php/           # PHP 客户端示例
-│   ├── node/              # Node.js 网关（旧版，已被 Bridge 取代）
-│   └── web/               # Web.js 浏览器网关
-├── Go/                    # Go 绑定 + 14 个示例
-├── java/                  # Java 绑定 + JNA
-├── rust/                  # Rust 绑定 + 14 个示例
-├── C#/                    # C# 绑定 + 7 个示例
-├── VB.NET/                # VB.NET 绑定 + 5 个示例
-├── pascal/                # Pascal 完整文档
-└── node/                  # Node.js 客户端示例（旧版）
-```
+- `Binary/` — 动态库和可执行文件
+- `Binary/z_api_hub64.dll` — 核心动态库
+- `Binary/z_ipc_64.dll` — IPC 支持库
+- `src/` — ⭐ 核心源码和构建脚本
+- `src/z_api_hub.lpi` — 主项目文件（构建动态库）
+- `src/CONTRIBUTING.md` — 完整构建指南
+- `C++/` — C/C++ 绑定 + 示例
+- `Py/` — Python 绑定 + 20+ 示例
+- `Py/api_hub/` — Python 核心绑定
+- `Py/bridge/` — 🌉 ZAPI Bridge（PHP/Node.js/Pascal HTTP 网关）
+- `Py/bridge/PHP/` — PHP 客户端库
+- `Py/bridge/node.js/` — Node.js 客户端库（v2.0）
+- `Py/bridge/pascal/` — Pascal Bridge 示例
+- `Py/cross/` — ⭐ 跨语言 Cross Demo（多语言负载均衡演示）
+- `Py/cross/nodejs/` — Node.js 客户端示例
+- `Py/cross/php/` — PHP 客户端示例
+- `Py/node/` — Node.js 网关（旧版，已被 Bridge 取代）
+- `Py/web/` — Web.js 浏览器网关
+- `Go/` — Go 绑定 + 14 个示例
+- `java/` — Java 绑定 + JNA
+- `rust/` — Rust 绑定 + 14 个示例
+- `C#/` — C# 绑定 + 7 个示例
+- `VB.NET/` — VB.NET 绑定 + 5 个示例
+- `pascal/` — Pascal 完整文档
+- `node/` — Node.js 客户端示例（旧版）
 
 ---
 
@@ -382,23 +359,19 @@ static void __cdecl GoodCallback(void* trigger, void* input, void* output) {
 
 ## 🏗️ 架构原理
 
-```
-┌─────────────────────────────────────────────────────────────────┐
-│                    应用层（10+ 种语言）                         │
-├──────────┬──────────┬──────────┬──────────┬─────────────────────┤
-│  C++     │  Python  │  Go      │  Rust    │  Java / C#          │
-│  Pascal  │  VB.NET  │  C       │          │                     │
-├──────────┴──────────┴──────────┴──────────┴─────────────────────┤
-│                   统一的 C ABI 动态库层                         │
-├─────────────────────────────────────────────────────────────────┤
-│              C4 分布式服务网格（自动发现/负载均衡）             │
-├─────────────────────────────────────────────────────────────────┤
-│         TCP        │        IPC        │   自动服务发现         │
-│      (跨机器)      │     (同机通信)    │   负载均衡             │
-├─────────────────────────────────────────────────────────────────┤
-│                   ZAPI Bridge（HTTP 网关）                      │
-│          PHP / Node.js / Web.js / 任意 HTTP 客户端              │
-└─────────────────────────────────────────────────────────────────┘
+```mermaid
+flowchart TB
+  APP["应用层：C++ / Python / Go / Rust / Java / C# / Pascal / VB.NET / C / PHP / Node.js / Web.js"]
+  ABI["统一的 C ABI 动态库层（z_api_hub）"]
+  MESH["C4 分布式服务网格：自动发现 · 负载均衡"]
+  TCP["TCP（跨机器）"]
+  IPC["IPC（同机通信）"]
+  BRIDGE["ZAPI Bridge（HTTP 网关）"]
+  HTTP["PHP / Node.js / Web.js / 任意 HTTP 客户端"]
+  APP --> ABI --> MESH
+  MESH --> TCP
+  MESH --> IPC
+  HTTP --> BRIDGE --> MESH
 ```
 
 ---
@@ -413,20 +386,18 @@ static void __cdecl GoodCallback(void* trigger, void* input, void* output) {
 
 > 快速上手可参考 [Pascal Demo 使用说明](./pascal/Pascal%20Demo%20使用说明Delphi+%20Free%20Pascal.md)。
 
-| 语言 | 文档 |
-|------|------|
-| **C++** | [API Hub Tool C++ 使用指南](./C++/API%20Hub%20Tool%20C++%20使用指南.md) |
-| **C** | [API Hub Tool C 语言使用指南](./C++/API%20Hub%20Tool%20C%20语言使用指南.md) |
-| **Python** | [从零到一，掌握多语言互调](./Py/从零到一，掌握多语言互调.md) |
-| **Go** | [API Hub for Go 从零到一掌握多语言互调](./Go/API%20Hub%20for%20Go%20从零到一掌握多语言互调.md) |
-| **Rust** | [zAPI Rust 使用指南](./rust/zAPI%20Rust%20使用指南.md) |
-| **Java** | [API Hub Java 使用指南](./java/API%20Hub%20Java%20使用指南.md) |
-| **C#** | [API Hub Tool for C# — 完整使用指南](./C%23/API%20Hub%20Tool%20for%20C%23%20—%20完整使用指南.md) |
-| **VB.NET** | [老哥别卷了，你的 VB.NET 代码今天开始全栈通杀](./VB.NET/老哥别卷了,%20你的%20VB.NET%20代码今天开始全栈通杀.md) |
-| **Pascal** | [API Hub Tool for Pascal — 完整使用指南](./pascal/API%20Hub%20Tool%20for%20Pascal.md) |
-| **PHP** | [ZAPI Bridge 完整使用手册](./Py/bridge/📖%20ZAPI%20Bridge%20完整使用手册.md) |
-| **Node.js** | [ZAPI Bridge 完整使用手册](./Py/bridge/📖%20ZAPI%20Bridge%20完整使用手册.md) |
-| **Web.js** | [js_api.py 使用指南](./Py/web/js_api.py%20使用指南.md) |
+- **C++** — [API Hub Tool C++ 使用指南](./C++/API%20Hub%20Tool%20C++%20使用指南.md)
+- **C** — [API Hub Tool C 语言使用指南](./C++/API%20Hub%20Tool%20C%20语言使用指南.md)
+- **Python** — [从零到一，掌握多语言互调](./Py/从零到一，掌握多语言互调.md)
+- **Go** — [API Hub for Go 从零到一掌握多语言互调](./Go/API%20Hub%20for%20Go%20从零到一掌握多语言互调.md)
+- **Rust** — [zAPI Rust 使用指南](./rust/zAPI%20Rust%20使用指南.md)
+- **Java** — [API Hub Java 使用指南](./java/API%20Hub%20Java%20使用指南.md)
+- **C#** — [API Hub Tool for C# — 完整使用指南](./C%23/API%20Hub%20Tool%20for%20C%23%20—%20完整使用指南.md)
+- **VB.NET** — [老哥别卷了，你的 VB.NET 代码今天开始全栈通杀](./VB.NET/老哥别卷了,%20你的%20VB.NET%20代码今天开始全栈通杀.md)
+- **Pascal** — [API Hub Tool for Pascal — 完整使用指南](./pascal/API%20Hub%20Tool%20for%20Pascal.md)
+- **PHP** — [ZAPI Bridge 完整使用手册](./Py/bridge/📖%20ZAPI%20Bridge%20完整使用手册.md)
+- **Node.js** — [ZAPI Bridge 完整使用手册](./Py/bridge/📖%20ZAPI%20Bridge%20完整使用手册.md)
+- **Web.js** — [js_api.py 使用指南](./Py/web/js_api.py%20使用指南.md)
 
 ### 架构决策与实战
 - [Go 微服务架构实战：用 zAPI 替换 gRPC 后，我们的延迟大幅降低](./Go/Go%20微服务架构实战：用%20zAPI%20替换%20gRPC%20后，我们的延迟大幅降低.md)
