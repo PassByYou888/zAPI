@@ -449,3 +449,22 @@ If this project helps you, please give us a Star! Your support keeps us motivate
 **Make all languages talk to each other.**
 
 [GitHub](https://github.com/PassByYou888/zAPI) · [Issues](https://github.com/PassByYou888/zAPI/issues) · [Releases](https://github.com/PassByYou888/zAPI/releases)
+
+---
+
+## Technology Systems
+
+Classified by source files:
+
+- Cross-Language RPC & Distributed Systems (S07)
+- Server stack: Network & I/O Engine (S03), Classic ZNet Networking (S04), C4 Server (S05), Server VM (S06)
+- Core Library (S01)
+- Object Data & Storage (S02)
+
+## Code Statistics
+
+- Code lines (non-empty, non-comment): 286,961
+- Physical lines: 364,266
+- Code files: 377
+- Language breakdown: Pascal 266,905 (93.0%); C# 4,385 (1.5%); Python 3,638 (1.3%); C/C++ 3,008 (1.0%); Go 2,012 (0.7%); Other languages 7,013 (2.4%)
+- Counting rules: code lines are non-empty, non-comment lines; binaries and form/project descriptor files are excluded.
