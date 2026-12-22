@@ -4,6 +4,8 @@
 
 **zAPI 代码库继续可用，但已停止新特性开发。所有新功能、智能体通讯增强及长期支持已迁移至：**
 
+---
+
 ## 🚀 [LingoFuse — 智能体时代的神经网络通讯地基](https://github.com/PassByYou888/LingoFuse)
 
 LingoFuse 在 zAPI 的跨语言 RPC 核心之上，新增：
@@ -443,6 +445,13 @@ flowchart TB
 
 ---
 
+## 项目依赖关系
+
+- 构建与运行所需的工具链、第三方组件与模型等依赖见上文对应章节。
+- 相关仓库与项目：[LingoFuse](https://github.com/PassByYou888/LingoFuse)。
+
+---
+
 ## 技术体系构成
 
 按项目源码文件归类：
@@ -451,6 +460,8 @@ flowchart TB
 - 服务器体系：网络底层与 IO 引擎（S03）、传统 ZNet 直连网络（S04）、C4 服务器（S05）、服务器 VM（S06）
 - 基础库体系（S01）
 - 对象数据与存储体系（S02）
+
+---
 
 ## 代码量统计
 
@@ -473,3 +484,9 @@ flowchart TB
 - DeepSeek（deepseek-v4-pro 白天价）：约 ¥1,476（$208）
 - Claude（Claude Sonnet 5.5/5.6）：约 ¥3,177（$447）
 - GPT（GPT-6.2 Sol）：约 ¥3,177（$447）
+
+---
+
+## 关于作者
+
+**老张（QQ: 600585）** — 独立开发者（PassByYou888），长期维护 Z 系开源项目。项目与反馈：<https://github.com/PassByYou888>。

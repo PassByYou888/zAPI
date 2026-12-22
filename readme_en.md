@@ -4,6 +4,8 @@
 
 **The zAPI codebase remains available, but active development has moved to LingoFuse. All new features, Agent communication enhancements, and long-term support are now hosted at:**
 
+---
+
 ## 🚀 [LingoFuse — Neural Communication Foundation for the Agent Era](https://github.com/PassByYou888/LingoFuse)
 
 LingoFuse builds on zAPI's cross-language RPC core with:
@@ -454,6 +456,13 @@ If this project helps you, please give us a Star! Your support keeps us motivate
 
 ---
 
+## Dependencies
+
+- Toolchains, third-party components, models and other dependencies required for building and running are described in the corresponding sections above.
+- Related repositories and projects: [LingoFuse](https://github.com/PassByYou888/LingoFuse).
+
+---
+
 ## Technology Systems
 
 Classified by source files:
@@ -462,6 +471,8 @@ Classified by source files:
 - Server stack: Network & I/O Engine (S03), Classic ZNet Networking (S04), C4 Server (S05), Server VM (S06)
 - Core Library (S01)
 - Object Data & Storage (S02)
+
+---
 
 ## Code Statistics
 
@@ -484,3 +495,9 @@ Classified by source files:
 - DeepSeek (deepseek-v4-pro daytime): about ¥1,476 ($208)
 - Claude (Claude Sonnet 5.5/5.6): about ¥3,177 ($447)
 - GPT (GPT-6.2 Sol): about ¥3,177 ($447)
+
+---
+
+## About the author
+
+**Lao Zhang (QQ: 600585)** — independent developer (PassByYou888), maintaining the Z-family open-source projects. Projects and feedback: <https://github.com/PassByYou888>.
