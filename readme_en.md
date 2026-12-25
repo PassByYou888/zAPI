@@ -240,7 +240,7 @@ lazbuild z_api_hub.lpi
 
 ## 📊 Performance Benchmarks
 
-**Test Environment:** CPU 环境 / Ubuntu 22.04
+**Test Environment:** CPU environment / Ubuntu 22.04
 
 - Same-machine IPC (named pipe) — avg latency (p50) **< 0.8 ms**, max throughput ~12,000 req/s; use case: Single-node microservices, edge computing
 - Local TCP loopback — avg latency (p50) ~2.5 ms, max throughput ~6,500 req/s; use case: Development/testing environments
