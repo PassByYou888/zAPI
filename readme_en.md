@@ -1,5 +1,9 @@
 # ⚠️ IMPORTANT: zAPI Has Been Upgraded to LingoFuse
 
+> **Z-series open-source navigation**: this project is part of the Z-series open-source ecosystem. Project entry [zpascal.net/](https://zpascal.net/) · Capability and download overview [zpascal.net](https://zpascal.net/) · Desktop workbench [Z-Studio](https://zpascal.net/zstudio.html) · GitHub [@PassByYou888](https://github.com/PassByYou888) · Feedback [Issues](https://github.com/PassByYou888/zAPI/issues)
+
+> Chinese version: [readme.md](readme.md) | English version: [readme_en.md](readme_en.md)
+
 > **Development philosophy: human-centered, AI-assisted.** All of Lao Zhang's projects follow this principle: without AI, people can still competently take over and continue the existing development. For example, you can take a repository's code and carry on development completely independently of AI, relying on the source code, documentation and standard engineering workflows; AI is a force that accelerates development, not a barrier to taking over a project.
 
 **The zAPI codebase remains available, but active development has moved to LingoFuse. All new features, Agent communication enhancements, and long-term support are now hosted at:**
