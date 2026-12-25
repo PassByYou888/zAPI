@@ -341,4 +341,3 @@ finalization
 FreeLibManCloneAutoFreeList;
 
 end.
- 

@@ -521,4 +521,3 @@ initialization
 RegisterC40('NetDisk_Admin', TC40_NetDisk_Admin_Tool_Service, TC40_NetDisk_Admin_Tool_Client);
 
 end.
- 

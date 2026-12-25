@@ -1033,6 +1033,7 @@ var
   i: Integer;
   tmpSecLst: TPascalStringList;
   nsl: TCore_Strings;
+  hdr: TPascalString;
 begin
   { Rebuild to ensure raw lists contain latest data. }
   Rebuild;
@@ -1053,7 +1054,12 @@ begin
           nsl := TCore_Strings(tmpSecLst.Objects[i]);
           if nsl <> nil then
             begin
-              TextList_.Append('[' + tmpSecLst[i] + ']');
+              { Byte exact header: native concatenation would re-encode a
+                UTF-8 tagged section name to the system code page. }
+              hdr := '[';
+              hdr.Append(tmpSecLst[i]);
+              hdr.Append(']');
+              TextList_.Append(hdr.Text);
               TextList_.AddStrings(nsl);
               TextList_.Append('');
             end;
@@ -1068,6 +1074,7 @@ var
   i: Integer;
   tmpSecLst: TPascalStringList;
   nsl: TCore_Strings;
+  hdr: TPascalString;
 begin
   Rebuild;
 
@@ -1085,7 +1092,10 @@ begin
           nsl := TCore_Strings(tmpSecLst.Objects[i]);
           if nsl <> nil then
             begin
-              TextList_.Append('[' + tmpSecLst[i].Text + ']');
+              hdr := '[';
+              hdr.Append(tmpSecLst[i]);
+              hdr.Append(']');
+              TextList_.Append(hdr);
               TextList_.AddStrings(nsl);
               TextList_.Append('');
             end;
@@ -1395,4 +1405,3 @@ begin
 end;
 
 end.
- 

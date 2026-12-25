@@ -1,4 +1,4 @@
-﻿(*
+(*
 MIT License
 
 Copyright (c) 2026 by.LaoZhang qq600585
@@ -50,7 +50,7 @@ interface
 
 uses
 {$IFDEF MSWINDOWS}
-  Windows,
+  {$IFDEF FPC}Windows{$ELSE}Winapi.Windows{$ENDIF},
 {$ENDIF}
   SysUtils, Classes, SyncObjs,
 {$IFDEF FPC}
@@ -323,29 +323,6 @@ procedure DoStatus(); overload; // Emits an empty line (calls CheckDoStatus).
 procedure Post_To_DoStatus_Queue(Th: TCore_Thread; Text_: SystemString; const ID: Integer);
 
 {
-  * Retrieves and removes the next message from the queue, delivers it,
-  * and returns the message text in the Status parameter.
-  *
-  * @param Status  (out) Receives the message text.
-  * @Return True if a message was available and delivered, False otherwise.
-  *
-  * @Example
-  *   var S: TPascalString;
-  *   while Pick_One_Status(S) do
-  *     WriteLn(S);
-}
-function Pick_One_Status(var Status: TPascalString): Boolean;
-
-{
-  * Extracts all pending status messages from the queue and appends them
-  * to the given string list.  If the destination already has more than
-  * 5000 items, it is cleared first to avoid excessive growth.
-  *
-  * @param dest  The TCore_Strings collection to receive the messages.
-}
-procedure Pick_State_To(dest: TCore_Strings);
-
-{
   * ConsoleWrite – Write a string to the console
 }
 procedure ConsoleWrite(const S: string);
@@ -430,7 +407,7 @@ var
 
 implementation
 
-uses Z.Cipher;
+uses Z.Cipher, Z.Status.Exception_Helper;
 
 {
   * bufHashToString – Converts a binary buffer into a hexadecimal string.
@@ -911,8 +888,8 @@ begin
   if Text_.Exists(#10) then
     begin
       tmp := Text_.DeleteChar(#13); // Remove carriage returns.
-      Do_Trigger_Event_Output_(umlGetFirstStr_Discontinuity(tmp, #10), ID); // Emit first line.
-      tmp := umlDeleteFirstStr_Discontinuity(tmp, #10);
+      Do_Trigger_Event_Output_(umlGetFirstStr___(tmp, #10), ID); // Emit first line.
+      tmp := umlDeleteFirstStr___(tmp, #10);
       Do_Trigger_Event_Output_(tmp, ID); // Recursively emit the rest.
       exit;
     end;
@@ -948,7 +925,10 @@ var
   i: Integer;
   p: TText_Queue_Data_Pool__.PQueueStruct;
 begin
-  if Status_Critical__ = nil then
+  { CheckDoStatus can be reached from a UI timer that fires while the process
+    is already finalising; both locks and the queue must still exist. }
+  if (Status_Critical__ = nil) or (Check_Status_Critical__ = nil)
+    or (Text_Queue_Data_Pool__ = nil) then
       exit;
 
   Check_Status_Critical__.Acquire;
@@ -982,51 +962,6 @@ begin
   CheckDoStatus();
 end;
 
-{
-  * Pick_One_Status – Removes the first message from the queue, delivers it,
-  * and returns the message text.  Returns False if the queue was empty.
-  *
-  * @param Status  (out) Receives the message text.
-  * @Return True if a message was processed.
-}
-function Pick_One_Status(var Status: TPascalString): Boolean;
-var
-  ID: Integer;
-begin
-  Result := False;
-  Status_Critical__.Acquire;
-  try
-    if Text_Queue_Data_Pool__.Num > 0 then
-      begin
-        Status := Text_Queue_Data_Pool__.First^.Data^.S;
-        ID := Text_Queue_Data_Pool__.First^.Data^.ID;
-        Text_Queue_Data_Pool__.Next;
-        Result := True;
-      end;
-  finally
-      Status_Critical__.Release;
-  end;
-  if Result then
-      Do_Trigger_Event_Output_(Status, ID); // Deliver the message.
-end;
-
-{
-  * Pick_State_To – Drains all pending messages into the given string
-  * list.  If the destination is too large (>5000 items), it is cleared first
-  * to prevent memory bloat.
-  *
-  * @param dest  The list to receive the messages.
-}
-procedure Pick_State_To(dest: TCore_Strings);
-var
-  status_: TPascalString;
-begin
-  if dest.Count > 5000 then
-      dest.Clear;
-  while Pick_One_Status(status_) do
-      dest.Add(status_);
-end;
-
 { ------------------------------------------------------------------------------
   ToUTF8 – Safely convert a system string to UTF-8 encoding.
 
@@ -1046,16 +981,23 @@ begin
 end;
 
 { ------------------------------------------------------------------------------
-  ConsoleWrite – Write a string to the console without a trailing newline.
-  - Windows: uses WriteConsoleW (UTF-16) – ignores console codepage.
-  - Unix (Linux/BSD/macOS): writes raw UTF-8 bytes – terminals expect UTF-8.
-}
+  ConsoleWrite – Writes a string to standard output.
+
+  If the output handle is a real console, it uses WriteConsoleW for proper
+  Unicode rendering. If the handle is redirected (pipe/file), it uses WriteFile
+  to write UTF‑8 bytes, so that the parent process can capture the output via
+  a pipe.
+
+  This fixes the problem that WriteConsoleW bypasses stdout redirection.
+  ------------------------------------------------------------------------------ }
 procedure ConsoleWrite(const S: string);
 var
   UTF8Str: UTF8String;
 {$IFDEF MSWINDOWS}
   WStr: UnicodeString;
   Written: DWORD;
+  StdHandle: THandle;
+  ConsoleMode: DWORD;
 {$ENDIF}
 begin
   if not IsConsole then
@@ -1064,34 +1006,45 @@ begin
   UTF8Str := ToUTF8(S);
 
 {$IFDEF MSWINDOWS}
-  WStr := UTF8Decode(UTF8Str);
-  WriteConsoleW(GetStdHandle(STD_OUTPUT_HANDLE),
-    PWideChar(WStr),
-    Length(WStr),
-    Written,
-    nil);
+  StdHandle := GetStdHandle(STD_OUTPUT_HANDLE);
+  if StdHandle = INVALID_HANDLE_VALUE then
+      exit;
+
+  // Check if the handle is a console (GetConsoleMode succeeds for console handles)
+  if GetConsoleMode(StdHandle, ConsoleMode) then
+    begin
+      // Console: use WriteConsoleW for correct Unicode display
+      WStr := UTF8Decode(UTF8Str);
+      WriteConsoleW(StdHandle, PWideChar(WStr), Length(WStr), Written, nil);
+    end
+  else
+    begin
+      // Redirected (pipe/file): write raw UTF‑8 bytes
+      WriteFile(StdHandle, Pointer(UTF8Str)^, Length(UTF8Str), Written, nil);
+    end;
 {$ELSE}
   Write(UTF8Str);
 {$ENDIF}
 end;
 
-{
-  * ConsoleWriteLn – Write a string to the console followed by a line break.
-}
+{ ------------------------------------------------------------------------------
+  ConsoleWriteLn – Write a string to the console followed by a line break.
+  ------------------------------------------------------------------------------ }
 procedure ConsoleWriteLn(const S: string);
 begin
   ConsoleWrite(S);
-{$IFDEF MSWINDOWS}
-  ConsoleWrite(sLineBreak); // use the same wide‑API for newline
-{$ELSE}
-  WriteLn; // WriteLn appends the OS‑specific line ending
-{$ENDIF}
+  ConsoleWrite(sLineBreak); // Write line break as UTF-8
 end;
 
 procedure Post_To_DoStatus_Queue(Th: TCore_Thread; Text_: SystemString; const ID: Integer);
 var
   pSS: PText_Queue_Data;
 begin
+  { A status message can still arrive while the process is shutting down, i.e.
+    after _DoFree has released the queues.  Refuse to touch freed globals. }
+  if (Status_Critical__ = nil) or (Text_Queue_Data_Pool__ = nil) then
+      exit;
+
   new(pSS);
   if StatusThreadID then
       pSS^.S := '[' + IntToStr(Cardinal(Th.ThreadID)) + '] ' + umlReplace(Text_, #10, #10 + '[' + IntToStr(Cardinal(Th.ThreadID)) + '] ', False, False)
@@ -1118,11 +1071,13 @@ procedure InternalDoStatus(Text_: SystemString; const ID: Integer);
 var
   Th: TCore_Thread;
 begin
-  if not Status_Active__ then
+  { Late status messages must die here, not crash in the queues: _DoFree
+    clears the globals, so an active flag alone is not enough. }
+  if (not Status_Active__) or (Status_Critical__ = nil)
+    or (Text_Queue_Data_Pool__ = nil) then
       exit;
 
   Th := TCore_Thread.CurrentThread;
-
   Post_To_DoStatus_Queue(Th, Text_, ID);
 
   if Th = Main_Thread then
@@ -1132,7 +1087,11 @@ begin
     begin
       Status_Critical__.Acquire;
       try
-          ConsoleWriteLn(Text_); // safe writeln
+{$IFDEF FPC}
+        ConsoleWriteLn(Text_); // fpc safe writeln
+{$ELSE FPC}
+        WriteLn(Text_);
+{$ENDIF FPC}
       finally
           Status_Critical__.Release;
       end;
@@ -1271,9 +1230,9 @@ end;
   * RaiseInfo – Replacement for Z.Core's exception hook.
   * Logs the exception message via DoStatus.
 }
-procedure RaiseInfo(const n: string);
+procedure Do_RaiseInfo___(const n: string);
 begin
-  DoStatus('core exception ' + n);
+  DoStatus('%s exception ' + n, [umlDT(umlNow).Text]);
 end;
 
 { ******************************************************************************
@@ -1298,7 +1257,7 @@ begin
   Z.Core.OnCheckThreadSynchronize := DoCheckThreadSynchronize;
 
   Hooked_OnRaiseInfo := Z.Core.On_Raise_Info;
-  Z.Core.On_Raise_Info := RaiseInfo;
+  Z.Core.On_Raise_Info := Do_RaiseInfo___;
 end;
 
 { ******************************************************************************
@@ -1306,13 +1265,23 @@ end;
   ****************************************************************************** }
 procedure _DoFree;
 begin
+  { Order matters.  Status_Active__ must go False before the pools disappear,
+    else a message raised by another unit's finalization would walk into
+    freed queues.  Every global is nilled so the guards above can tell
+    "shut down" from "alive". }
+  Status_Active__ := False;
+
   Event_Pool__.Free;
+  Event_Pool__ := nil;
   Text_Queue_Data_Pool__.Free;
+  Text_Queue_Data_Pool__ := nil;
   No_Ln_Text_Pool__.Free;
+  No_Ln_Text_Pool__ := nil;
   Status_Critical__.Free;
-  Check_Status_Critical__.Free;
-  Status_Active__ := True;
   Status_Critical__ := nil;
+  Check_Status_Critical__.Free;
+  Check_Status_Critical__ := nil;
+
   Z.Core.OnCheckThreadSynchronize := Hooked_OnCheckThreadSynchronize;
   Z.Core.On_Raise_Info := Hooked_OnRaiseInfo;
 end;
@@ -1326,4 +1295,3 @@ finalization
 _DoFree;
 
 end.
- 

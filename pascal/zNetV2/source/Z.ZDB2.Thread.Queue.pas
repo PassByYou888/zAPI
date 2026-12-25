@@ -45,6 +45,7 @@ uses
   Z.MemoryStream, // Memory stream extensions
   Z.Status, Z.Cipher, Z.ZDB2, Z.ListEngine, Z.TextDataEngine, Z.IOThread,
   Z.FragmentBuffer, // For discontinuous memory space handling
+  SysUtils, // only for the ZDB2_WAIT_QUANTUM diagnostic switch
   Z.Notify; // Notification interfaces
 
 type
@@ -89,15 +90,32 @@ type
   // Callback when a command completes
   TOn_CMD_Done = procedure() of object;
 
+  { Bulk position read: one command reads the same byte range out of many data
+    objects. Opening a table needs the header of every row, and one command per row
+    costs one queue round trip per row - 100k rows measured 17.7 s, almost all of it
+    command overhead rather than IO. This type is the input/output of that batch:
+    Ids_In are the data object ids, Streams_In receive the bytes in the same order,
+    and Ok_Out says which ones the block space refused (a missing id is recorded as
+    a failure instead of aborting the whole batch - the caller decides what to do
+    with a gap). }
+  TZDB2_Th_Position_Batch = record
+    Ids: array of Integer;
+    Streams: array of TCore_Stream;
+    Ok: array of Boolean;
+  end;
+
+  PZDB2_Th_Position_Batch = ^TZDB2_Th_Position_Batch;
+
   // Base class for all commands. Commands are queued and executed by the background thread.
   TZDB2_Th_CMD = class(TCore_Object_Intermediate)
   protected
-    OnDone: TOn_CMD_Done; // Callback on completion ¨C assigned by user
-    Engine: TZDB2_Th_Queue; // Reference to the queue that owns this command ¨C set by constructor
-    State_Ptr: PCMD_State; // Pointer to external state variable ¨C set by Ready()
+    OnDone: TOn_CMD_Done; // Callback on completion ï¿½C assigned by user
+    Engine: TZDB2_Th_Queue; // Reference to the queue that owns this command ï¿½C set by constructor
+    State_Ptr: PCMD_State; // Pointer to external state variable ï¿½C set by Ready()
     // Execute the command on the given core space; must be overridden.
     procedure DoExecute(CoreSpace__: TZDB2_Core_Space; State: PCMD_State); virtual; abstract;
   public
+    Ready_Tick: TTimeTick; // When Ready enqueued this command; queue trace only
     constructor Create(const ThEng_: TZDB2_Th_Queue);
     destructor Destroy; override;
     procedure Init; virtual; // Optional initialization hook
@@ -105,11 +123,22 @@ type
     procedure Execute; // Called by the queue thread to run DoExecute
   end;
 
+  // Command: read a portion of many data objects with one queue command
+  TZDB2_Th_CMD_Get_Position_Batch = class(TZDB2_Th_CMD)
+  protected
+    Param_Batch: PZDB2_Th_Position_Batch; // Caller owned batch record
+    Param_Begin_Position, Param_Read_Size: Int64; // Same range for every id
+    procedure DoExecute(CoreSpace__: TZDB2_Core_Space; State: PCMD_State); override;
+  public
+    constructor Create(const ThEng_: TZDB2_Th_Queue; Batch_: PZDB2_Th_Position_Batch;
+      Begin_Position, Read_Size: Int64);
+  end;
+
   // Command: read a portion of a specific block into a TMem64
   TZDB2_Th_CMD_Get_Block_As_Mem64 = class(TZDB2_Th_CMD)
   protected
-    Param_M64: TMem64; // Destination memory ¨C set by constructor
-    Param_ID, Param_Block_Index, Param_Block_Offset, Param_Block_Read_Size: Integer; // Parameters ¨C set by constructor
+    Param_M64: TMem64; // Destination memory ï¿½C set by constructor
+    Param_ID, Param_Block_Index, Param_Block_Offset, Param_Block_Read_Size: Integer; // Parameters ï¿½C set by constructor
     procedure DoExecute(CoreSpace__: TZDB2_Core_Space; State: PCMD_State); override;
   public
     constructor Create(const ThEng_: TZDB2_Th_Queue; const Mem64: TMem64; const ID, Block_Index, Block_Offset, Block_Read_Size: Integer);
@@ -118,19 +147,19 @@ type
   // Command: modify a portion of a block with data from a TMem64
   TZDB2_Th_CMD_Modify_Block_From_Mem64 = class(TZDB2_Th_CMD)
   protected
-    Param_M64: TMem64; // Source memory ¨C set by constructor
-    Param_ID, Param_Block_Index, Param_Block_Offset: Integer; // Parameters ¨C set by constructor
+    Param_M64: TMem64; // Source memory ï¿½C set by constructor
+    Param_ID, Param_Block_Index, Param_Block_Offset: Integer; // Parameters ï¿½C set by constructor
     procedure DoExecute(CoreSpace__: TZDB2_Core_Space; State: PCMD_State); override;
   public
-    AutoFree_Data: Boolean; // If true, free Param_M64 after execution ¨C set by user
+    AutoFree_Data: Boolean; // If true, free Param_M64 after execution ï¿½C set by user
     constructor Create(const ThEng_: TZDB2_Th_Queue; const Mem64: TMem64; const ID, Block_Index, Block_Offset: Integer);
   end;
 
   // Command: read an entire data object (chain) into a TMem64
   TZDB2_Th_CMD_Get_Data_As_Mem64 = class(TZDB2_Th_CMD)
   protected
-    Param_M64: TMem64; // Destination memory ¨C set by constructor
-    Param_ID: Integer; // Data object ID ¨C set by constructor
+    Param_M64: TMem64; // Destination memory ï¿½C set by constructor
+    Param_ID: Integer; // Data object ID ï¿½C set by constructor
     procedure DoExecute(CoreSpace__: TZDB2_Core_Space; State: PCMD_State); override;
   public
     constructor Create(const ThEng_: TZDB2_Th_Queue; const Mem64: TMem64; const ID: Integer);
@@ -139,8 +168,8 @@ type
   // Command: read an entire data object into a stream
   TZDB2_Th_CMD_Get_Data_As_Stream = class(TZDB2_Th_CMD)
   protected
-    Param_Stream: TCore_Stream; // Destination stream ¨C set by constructor
-    Param_ID: Integer; // Data object ID ¨C set by constructor
+    Param_Stream: TCore_Stream; // Destination stream ï¿½C set by constructor
+    Param_ID: Integer; // Data object ID ï¿½C set by constructor
     procedure DoExecute(CoreSpace__: TZDB2_Core_Space; State: PCMD_State); override;
   public
     constructor Create(const ThEng_: TZDB2_Th_Queue; const Stream: TCore_Stream; const ID: Integer);
@@ -149,9 +178,9 @@ type
   // Command: read a sub-range of a data object into a stream
   TZDB2_Th_CMD_Get_Position_Data_As_Stream = class(TZDB2_Th_CMD)
   protected
-    Param_Stream: TCore_Stream; // Destination stream ¨C set by constructor
-    Param_ID: Integer; // Data object ID ¨C set by constructor
-    Param_Begin_Position, Param_Read_Size: Int64; // Range ¨C set by constructor
+    Param_Stream: TCore_Stream; // Destination stream ï¿½C set by constructor
+    Param_ID: Integer; // Data object ID ï¿½C set by constructor
+    Param_Begin_Position, Param_Read_Size: Int64; // Range ï¿½C set by constructor
     procedure DoExecute(CoreSpace__: TZDB2_Core_Space; State: PCMD_State); override;
   public
     constructor Create(const ThEng_: TZDB2_Th_Queue; const Stream: TCore_Stream; const ID: Integer; Begin_Position, Read_Size: Int64);
@@ -160,123 +189,123 @@ type
   // Command: replace an existing data object with data from a TMem64 (remove old, write new)
   TZDB2_Th_CMD_Set_Data_From_Mem64 = class(TZDB2_Th_CMD)
   protected
-    Param_M64: TMem64; // Source memory ¨C set by constructor
-    Param_ID_Ptr: PInteger; // Points to variable holding the target ID (updated) ¨C set by constructor
+    Param_M64: TMem64; // Source memory ï¿½C set by constructor
+    Param_ID_Ptr: PInteger; // Points to variable holding the target ID (updated) ï¿½C set by constructor
     procedure DoExecute(CoreSpace__: TZDB2_Core_Space; State: PCMD_State); override;
   public
-    AutoFree_Data: Boolean; // If true, free Param_M64 after execution ¨C set by user
+    AutoFree_Data: Boolean; // If true, free Param_M64 after execution ï¿½C set by user
     constructor Create(const ThEng_: TZDB2_Th_Queue; const Mem64: TMem64; var ID: Integer);
   end;
 
   // Command: replace an existing data object with data from a stream
   TZDB2_Th_CMD_Set_Data_From_Stream = class(TZDB2_Th_CMD)
   protected
-    Param_Stream: TCore_Stream; // Source stream ¨C set by constructor
-    Param_ID_Ptr: PInteger; // Points to variable holding the target ID (updated) ¨C set by constructor
+    Param_Stream: TCore_Stream; // Source stream ï¿½C set by constructor
+    Param_ID_Ptr: PInteger; // Points to variable holding the target ID (updated) ï¿½C set by constructor
     procedure DoExecute(CoreSpace__: TZDB2_Core_Space; State: PCMD_State); override;
   public
-    AutoFree_Data: Boolean; // If true, free Param_Stream after execution ¨C set by user
+    AutoFree_Data: Boolean; // If true, free Param_Stream after execution ï¿½C set by user
     constructor Create(const ThEng_: TZDB2_Th_Queue; const Stream: TCore_Stream; var ID: Integer);
   end;
 
   // Command: append new data from a TMem64 and return the new ID
   TZDB2_Th_CMD_Append_From_Mem64 = class(TZDB2_Th_CMD)
   protected
-    Param_M64: TMem64; // Source memory ¨C set by constructor
-    Param_ID_Ptr: PInteger; // Points to variable receiving new ID ¨C set by constructor
+    Param_M64: TMem64; // Source memory ï¿½C set by constructor
+    Param_ID_Ptr: PInteger; // Points to variable receiving new ID ï¿½C set by constructor
     procedure DoExecute(CoreSpace__: TZDB2_Core_Space; State: PCMD_State); override;
   public
-    AutoFree_Data: Boolean; // If true, free Param_M64 after execution ¨C set by user
+    AutoFree_Data: Boolean; // If true, free Param_M64 after execution ï¿½C set by user
     constructor Create(const ThEng_: TZDB2_Th_Queue; const Mem64: TMem64; var ID: Integer);
   end;
 
   // Command: append new data from a stream
   TZDB2_Th_CMD_Append_From_Stream = class(TZDB2_Th_CMD)
   protected
-    Param_Stream: TCore_Stream; // Source stream ¨C set by constructor
-    Param_ID_Ptr: PInteger; // Points to variable receiving new ID ¨C set by constructor
+    Param_Stream: TCore_Stream; // Source stream ï¿½C set by constructor
+    Param_ID_Ptr: PInteger; // Points to variable receiving new ID ï¿½C set by constructor
     procedure DoExecute(CoreSpace__: TZDB2_Core_Space; State: PCMD_State); override;
   public
-    AutoFree_Data: Boolean; // If true, free Param_Stream after execution ¨C set by user
+    AutoFree_Data: Boolean; // If true, free Param_Stream after execution ï¿½C set by user
     constructor Create(const ThEng_: TZDB2_Th_Queue; const Stream: TCore_Stream; var ID: Integer);
   end;
 
   // Command: replace existing data with combined data from multiple TMS64 buffers (write-combine)
   TZDB2_Th_CMD_Set_Data_From_Combine_MemoryStream64 = class(TZDB2_Th_CMD)
   protected
-    Arry_Size: Int64; // Total size of all buffers ¨C computed by constructor
-    Param_Arry: TMS64_Array; // Array of source buffers ¨C set by constructor
-    Param_ID_Ptr: PInteger; // Points to target ID (updated) ¨C set by constructor
+    Arry_Size: Int64; // Total size of all buffers ï¿½C computed by constructor
+    Param_Arry: TMS64_Array; // Array of source buffers ï¿½C set by constructor
+    Param_ID_Ptr: PInteger; // Points to target ID (updated) ï¿½C set by constructor
     procedure DoExecute(CoreSpace__: TZDB2_Core_Space; State: PCMD_State); override;
   public
-    AutoFree_Data: Boolean; // If true, free all buffers after execution ¨C set by user
+    AutoFree_Data: Boolean; // If true, free all buffers after execution ï¿½C set by user
     constructor Create(const ThEng_: TZDB2_Th_Queue; const Arry: TMS64_Array; var ID: Integer);
   end;
 
   // Command: append combined data from multiple TMS64 buffers
   TZDB2_Th_CMD_Append_From_Combine_MemoryStream64 = class(TZDB2_Th_CMD)
   protected
-    Arry_Size: Int64; // Total size ¨C computed by constructor
-    Param_Arry: TMS64_Array; // Source buffers ¨C set by constructor
-    Param_ID_Ptr: PInteger; // Points to variable receiving new ID ¨C set by constructor
+    Arry_Size: Int64; // Total size ï¿½C computed by constructor
+    Param_Arry: TMS64_Array; // Source buffers ï¿½C set by constructor
+    Param_ID_Ptr: PInteger; // Points to variable receiving new ID ï¿½C set by constructor
     procedure DoExecute(CoreSpace__: TZDB2_Core_Space; State: PCMD_State); override;
   public
-    AutoFree_Data: Boolean; // If true, free buffers after execution ¨C set by user
+    AutoFree_Data: Boolean; // If true, free buffers after execution ï¿½C set by user
     constructor Create(const ThEng_: TZDB2_Th_Queue; const Arry: TMS64_Array; var ID: Integer);
   end;
 
   // Command: replace existing data with combined data from multiple TMem64 buffers
   TZDB2_Th_CMD_Set_Data_From_Combine_Mem64 = class(TZDB2_Th_CMD)
   protected
-    Arry_Size: Int64; // Total size ¨C computed by constructor
-    Param_Arry: TMem64_Array; // Source buffers ¨C set by constructor
-    Param_ID_Ptr: PInteger; // Points to target ID (updated) ¨C set by constructor
+    Arry_Size: Int64; // Total size ï¿½C computed by constructor
+    Param_Arry: TMem64_Array; // Source buffers ï¿½C set by constructor
+    Param_ID_Ptr: PInteger; // Points to target ID (updated) ï¿½C set by constructor
     procedure DoExecute(CoreSpace__: TZDB2_Core_Space; State: PCMD_State); override;
   public
-    AutoFree_Data: Boolean; // If true, free buffers after execution ¨C set by user
+    AutoFree_Data: Boolean; // If true, free buffers after execution ï¿½C set by user
     constructor Create(const ThEng_: TZDB2_Th_Queue; const Arry: TMem64_Array; var ID: Integer);
   end;
 
   // Command: append combined data from multiple TMem64 buffers
   TZDB2_Th_CMD_Append_From_Combine_Mem64 = class(TZDB2_Th_CMD)
   protected
-    Arry_Size: Int64; // Total size ¨C computed by constructor
-    Param_Arry: TMem64_Array; // Source buffers ¨C set by constructor
-    Param_ID_Ptr: PInteger; // Points to variable receiving new ID ¨C set by constructor
+    Arry_Size: Int64; // Total size ï¿½C computed by constructor
+    Param_Arry: TMem64_Array; // Source buffers ï¿½C set by constructor
+    Param_ID_Ptr: PInteger; // Points to variable receiving new ID ï¿½C set by constructor
     procedure DoExecute(CoreSpace__: TZDB2_Core_Space; State: PCMD_State); override;
   public
-    AutoFree_Data: Boolean; // If true, free buffers after execution ¨C set by user
+    AutoFree_Data: Boolean; // If true, free buffers after execution ï¿½C set by user
     constructor Create(const ThEng_: TZDB2_Th_Queue; const Arry: TMem64_Array; var ID: Integer);
   end;
 
   // Command: replace existing data with combined data from multiple streams
   TZDB2_Th_CMD_Set_Data_From_Combine_Stream = class(TZDB2_Th_CMD)
   protected
-    Arry_Size: Int64; // Total size ¨C computed by constructor
-    Param_Arry: TStream_Array; // Source streams ¨C set by constructor
-    Param_ID_Ptr: PInteger; // Points to target ID (updated) ¨C set by constructor
+    Arry_Size: Int64; // Total size ï¿½C computed by constructor
+    Param_Arry: TStream_Array; // Source streams ï¿½C set by constructor
+    Param_ID_Ptr: PInteger; // Points to target ID (updated) ï¿½C set by constructor
     procedure DoExecute(CoreSpace__: TZDB2_Core_Space; State: PCMD_State); override;
   public
-    AutoFree_Data: Boolean; // If true, free streams after execution ¨C set by user
+    AutoFree_Data: Boolean; // If true, free streams after execution ï¿½C set by user
     constructor Create(const ThEng_: TZDB2_Th_Queue; const Arry: TStream_Array; var ID: Integer);
   end;
 
   // Command: append combined data from multiple streams
   TZDB2_Th_CMD_Append_From_Combine_Stream = class(TZDB2_Th_CMD)
   protected
-    Arry_Size: Int64; // Total size ¨C computed by constructor
-    Param_Arry: TStream_Array; // Source streams ¨C set by constructor
-    Param_ID_Ptr: PInteger; // Points to variable receiving new ID ¨C set by constructor
+    Arry_Size: Int64; // Total size ï¿½C computed by constructor
+    Param_Arry: TStream_Array; // Source streams ï¿½C set by constructor
+    Param_ID_Ptr: PInteger; // Points to variable receiving new ID ï¿½C set by constructor
     procedure DoExecute(CoreSpace__: TZDB2_Core_Space; State: PCMD_State); override;
   public
-    AutoFree_Data: Boolean; // If true, free streams after execution ¨C set by user
+    AutoFree_Data: Boolean; // If true, free streams after execution ï¿½C set by user
     constructor Create(const ThEng_: TZDB2_Th_Queue; const Arry: TStream_Array; var ID: Integer);
   end;
 
   // Command: remove a data object by ID
   TZDB2_Th_CMD_Remove = class(TZDB2_Th_CMD)
   protected
-    Param_ID: Integer; // ID to remove ¨C set by constructor
+    Param_ID: Integer; // ID to remove ï¿½C set by constructor
     procedure DoExecute(CoreSpace__: TZDB2_Core_Space; State: PCMD_State); override;
   public
     constructor Create(const ThEng_: TZDB2_Th_Queue; const ID: Integer);
@@ -293,7 +322,7 @@ type
   // Command: do nothing (NOP), used for synchronization or counting
   TZDB2_Th_CMD_NOP = class(TZDB2_Th_CMD)
   protected
-    NOP_Num: PInteger; // Pointer to integer to decrement ¨C set by constructor
+    NOP_Num: PInteger; // Pointer to integer to decrement ï¿½C set by constructor
     procedure DoExecute(CoreSpace__: TZDB2_Core_Space; State: PCMD_State); override;
   public
     constructor Create(const ThEng_: TZDB2_Th_Queue; NOP_Num_: PInteger);
@@ -302,7 +331,7 @@ type
   // Command: increment an integer (atomic counter)
   TZDB2_Th_CMD_INC = class(TZDB2_Th_CMD)
   protected
-    Inc_Num: PInteger; // Pointer to integer to increment ¨C set by constructor
+    Inc_Num: PInteger; // Pointer to integer to increment ï¿½C set by constructor
     procedure DoExecute(CoreSpace__: TZDB2_Core_Space; State: PCMD_State); override;
   public
     constructor Create(const ThEng_: TZDB2_Th_Queue; Inc_Num_: PInteger);
@@ -322,10 +351,10 @@ type
   protected
     procedure DoExecute(CoreSpace__: TZDB2_Core_Space; State: PCMD_State); override;
   public
-    On_Execute_C: TOn_ZDB2_Th_CMD_Custom_Execute_C; // C-style callback ¨C set by user
-    On_Execute_M: TOn_ZDB2_Th_CMD_Custom_Execute_M; // Method callback ¨C set by user
-    On_Execute_P: TOn_ZDB2_Th_CMD_Custom_Execute_P; // Nested/reference callback ¨C set by user
-    Data: Pointer; // User-defined data ¨C set by user
+    On_Execute_C: TOn_ZDB2_Th_CMD_Custom_Execute_C; // C-style callback ï¿½C set by user
+    On_Execute_M: TOn_ZDB2_Th_CMD_Custom_Execute_M; // Method callback ï¿½C set by user
+    On_Execute_P: TOn_ZDB2_Th_CMD_Custom_Execute_P; // Nested/reference callback ï¿½C set by user
+    Data: Pointer; // User-defined data ï¿½C set by user
     constructor Create(const ThEng_: TZDB2_Th_Queue);
   end;
 
@@ -348,7 +377,7 @@ type
   // Command: rebuild the sequence table (list of all data object IDs) and return it
   TZDB2_Th_CMD_Rebuild_And_Get_Sequence_Table = class(TZDB2_Th_CMD)
   protected
-    Table_Ptr: PZDB2_BlockHandle; // Pointer to handle to receive the table ¨C set by constructor
+    Table_Ptr: PZDB2_BlockHandle; // Pointer to handle to receive the table ï¿½C set by constructor
     procedure DoExecute(CoreSpace__: TZDB2_Core_Space; State: PCMD_State); override;
   public
     constructor Create(const ThEng_: TZDB2_Th_Queue; var Table_: TZDB2_BlockHandle);
@@ -357,7 +386,7 @@ type
   // Command: get the sequence table from the custom header and clear it (remove from space)
   TZDB2_Th_CMD_Get_And_Clean_Sequence_Table = class(TZDB2_Th_CMD)
   protected
-    Table_Ptr: PZDB2_BlockHandle; // Pointer to handle to receive the table ¨C set by constructor
+    Table_Ptr: PZDB2_BlockHandle; // Pointer to handle to receive the table ï¿½C set by constructor
     procedure DoExecute(CoreSpace__: TZDB2_Core_Space; State: PCMD_State); override;
   public
     constructor Create(const ThEng_: TZDB2_Th_Queue; var Table_: TZDB2_BlockHandle);
@@ -370,8 +399,8 @@ type
   // Command: compute the size of each ID in the sequence table and fill the buffer
   TZDB2_Th_CMD_Get_ID_Size_From_Sequence_Table = class(TZDB2_Th_CMD)
   protected
-    Table_Ptr: PZDB2_BlockHandle; // Pointer to table handle ¨C set by constructor
-    ID_Size_Buffer_Ptr: PSequence_Table_ID_Size_Buffer; // Pointer to output buffer ¨C set by constructor
+    Table_Ptr: PZDB2_BlockHandle; // Pointer to table handle ï¿½C set by constructor
+    ID_Size_Buffer_Ptr: PSequence_Table_ID_Size_Buffer; // Pointer to output buffer ï¿½C set by constructor
     procedure DoExecute(CoreSpace__: TZDB2_Core_Space; State: PCMD_State); override;
   public
     constructor Create(const ThEng_: TZDB2_Th_Queue; var Table_: TZDB2_BlockHandle; var ID_Size_Buffer: TSequence_Table_ID_Size_Buffer);
@@ -383,7 +412,7 @@ type
   // Command: flush a sequence table built from a backcall event (user provides table)
   TZDB2_Th_CMD_Flush_Backcall_Sequence_Table = class(TZDB2_Th_CMD)
   protected
-    OnEvent: TOn_ZDB2_Th_CMD_Flush_Backcall_Sequence_Table_Event; // Event to generate table ¨C set by constructor
+    OnEvent: TOn_ZDB2_Th_CMD_Flush_Backcall_Sequence_Table_Event; // Event to generate table ï¿½C set by constructor
     procedure DoExecute(CoreSpace__: TZDB2_Core_Space; State: PCMD_State); override;
   public
     constructor Create(const ThEng_: TZDB2_Th_Queue; const OnEvent_: TOn_ZDB2_Th_CMD_Flush_Backcall_Sequence_Table_Event);
@@ -392,10 +421,10 @@ type
   // Command: flush a given sequence table (store it in the custom header)
   TZDB2_Th_CMD_Flush_Sequence_Table = class(TZDB2_Th_CMD)
   protected
-    Table_Ptr: PZDB2_BlockHandle; // Pointer to table handle to store ¨C set by constructor
+    Table_Ptr: PZDB2_BlockHandle; // Pointer to table handle to store ï¿½C set by constructor
     procedure DoExecute(CoreSpace__: TZDB2_Core_Space; State: PCMD_State); override;
   public
-    AutoFree_Data: Boolean; // If true, free the handle pointer after execution ¨C set by user
+    AutoFree_Data: Boolean; // If true, free the handle pointer after execution ï¿½C set by user
     constructor Create(const ThEng_: TZDB2_Th_Queue; const Table_: PZDB2_BlockHandle);
   end;
 
@@ -410,17 +439,17 @@ type
   // Command: flush external header data (store a TMem64 blob in the space and link it)
   TZDB2_Th_CMD_Flush_External_Header = class(TZDB2_Th_CMD)
   protected
-    Header_Data: TMem64; // Data to store ¨C set by constructor
+    Header_Data: TMem64; // Data to store ï¿½C set by constructor
     procedure DoExecute(CoreSpace__: TZDB2_Core_Space; State: PCMD_State); override;
   public
-    AutoFree_Data: Boolean; // If true, free Header_Data after execution ¨C set by user
+    AutoFree_Data: Boolean; // If true, free Header_Data after execution ï¿½C set by user
     constructor Create(const ThEng_: TZDB2_Th_Queue; const Header_Data_: TMem64);
   end;
 
   // Command: get the external header data and reset (clear) it from the space
   TZDB2_Th_CMD_Get_And_Reset_External_Header = class(TZDB2_Th_CMD)
   protected
-    Header_Data: TMem64; // Destination memory ¨C set by constructor
+    Header_Data: TMem64; // Destination memory ï¿½C set by constructor
     procedure DoExecute(CoreSpace__: TZDB2_Core_Space; State: PCMD_State); override;
   public
     constructor Create(const ThEng_: TZDB2_Th_Queue; const Header_Data_: TMem64);
@@ -430,15 +459,15 @@ type
   // It reads each object into a TMem64 and asynchronously appends it to the destination queue.
   TZDB2_Th_CMD_Extract_To = class(TZDB2_Th_CMD)
   protected
-    Input_Ptr: PZDB2_BlockHandle; // Pointer to handle of objects to extract ¨C set by constructor
-    Dest_Th_Engine: TZDB2_Th_Queue; // Destination queue ¨C set by constructor
-    Output_Ptr: PZDB2_Th_CMD_ID_And_State_Array; // Pointer to array to receive resulting IDs and states ¨C set by constructor
+    Input_Ptr: PZDB2_BlockHandle; // Pointer to handle of objects to extract ï¿½C set by constructor
+    Dest_Th_Engine: TZDB2_Th_Queue; // Destination queue ï¿½C set by constructor
+    Output_Ptr: PZDB2_Th_CMD_ID_And_State_Array; // Pointer to array to receive resulting IDs and states ï¿½C set by constructor
     procedure DoExecute(CoreSpace__: TZDB2_Core_Space; State: PCMD_State); override;
   public
-    Max_Queue: Integer; // Maximum queue size before waiting ¨C set by user (default 100)
-    Wait_Queue: Boolean; // Whether to wait for destination queue to drain ¨C set by user (default True)
-    Aborted: PBoolean; // Pointer to abort flag ¨C set by user
-    AutoFree_Data: Boolean; // If true, free Input_Ptr after execution ¨C set by user
+    Max_Queue: Integer; // Maximum queue size before waiting ï¿½C set by user (default 100)
+    Wait_Queue: Boolean; // Whether to wait for destination queue to drain ï¿½C set by user (default True)
+    Aborted: PBoolean; // Pointer to abort flag ï¿½C set by user
+    AutoFree_Data: Boolean; // If true, free Input_Ptr after execution ï¿½C set by user
     constructor Create(const ThEng_: TZDB2_Th_Queue;
       const Input_: PZDB2_BlockHandle;
       const Dest_Th_Engine_: TZDB2_Th_Queue; const Output_: PZDB2_Th_CMD_ID_And_State_Array);
@@ -447,9 +476,9 @@ type
   // Command: format (build) a new space with zero-filled blocks
   TZDB2_Th_CMD_Format_Custom_Space = class(TZDB2_Th_CMD)
   protected
-    Param_Space: Int64; // Total space size ¨C set by constructor
-    Param_Block: Word; // Block size ¨C set by constructor
-    Param_OnProgress: TZDB2_OnProgress; // Progress callback ¨C set by constructor
+    Param_Space: Int64; // Total space size ï¿½C set by constructor
+    Param_Block: Word; // Block size ï¿½C set by constructor
+    Param_OnProgress: TZDB2_OnProgress; // Progress callback ï¿½C set by constructor
     procedure DoExecute(CoreSpace__: TZDB2_Core_Space; State: PCMD_State); override;
   public
     constructor Create(const ThEng_: TZDB2_Th_Queue; const Space: Int64; const Block: Word; const OnProgress: TZDB2_OnProgress);
@@ -458,8 +487,8 @@ type
   // Command: fast-format a new space without zero-filling (uses natural data)
   TZDB2_Th_CMD_Fast_Format_Custom_Space = class(TZDB2_Th_CMD)
   protected
-    Param_Space: Int64; // Total space size ¨C set by constructor
-    Param_Block: Word; // Block size ¨C set by constructor
+    Param_Space: Int64; // Total space size ï¿½C set by constructor
+    Param_Block: Word; // Block size ï¿½C set by constructor
     procedure DoExecute(CoreSpace__: TZDB2_Core_Space; State: PCMD_State); override;
   public
     constructor Create(const ThEng_: TZDB2_Th_Queue; const Space: Int64; const Block: Word);
@@ -468,9 +497,9 @@ type
   // Command: append space with zero-filled blocks
   TZDB2_Th_CMD_Append_Custom_Space = class(TZDB2_Th_CMD)
   protected
-    Param_Space: Int64; // Space to append ¨C set by constructor
-    Param_Block: Word; // Block size ¨C set by constructor
-    Param_OnProgress: TZDB2_OnProgress; // Progress callback ¨C set by constructor
+    Param_Space: Int64; // Space to append ï¿½C set by constructor
+    Param_Block: Word; // Block size ï¿½C set by constructor
+    Param_OnProgress: TZDB2_OnProgress; // Progress callback ï¿½C set by constructor
     procedure DoExecute(CoreSpace__: TZDB2_Core_Space; State: PCMD_State); override;
   public
     constructor Create(const ThEng_: TZDB2_Th_Queue; const Space: Int64; const Block: Word; const OnProgress: TZDB2_OnProgress);
@@ -479,8 +508,8 @@ type
   // Command: fast-append space without zero-filling
   TZDB2_Th_CMD_Fast_Append_Custom_Space = class(TZDB2_Th_CMD)
   protected
-    Param_Space: Int64; // Space to append ¨C set by constructor
-    Param_Block: Word; // Block size ¨C set by constructor
+    Param_Space: Int64; // Space to append ï¿½C set by constructor
+    Param_Block: Word; // Block size ï¿½C set by constructor
     procedure DoExecute(CoreSpace__: TZDB2_Core_Space; State: PCMD_State); override;
   public
     constructor Create(const ThEng_: TZDB2_Th_Queue; const Space: Int64; const Block: Word);
@@ -500,13 +529,13 @@ type
   // that is fired when the command completes.
   TZDB2_Th_CMD_Bridge_Mem64_And_State = class(TCore_Object_Intermediate)
   protected
-    OnResult_C: TOn_Mem64_And_State_Event_C; // C-style callback ¨C set by user
-    OnResult_M: TOn_Mem64_And_State_Event_M; // Method callback ¨C set by user
-    OnResult_P: TOn_Mem64_And_State_Event_P; // Nested/reference callback ¨C set by user
+    OnResult_C: TOn_Mem64_And_State_Event_C; // C-style callback ï¿½C set by user
+    OnResult_M: TOn_Mem64_And_State_Event_M; // Method callback ï¿½C set by user
+    OnResult_P: TOn_Mem64_And_State_Event_P; // Nested/reference callback ï¿½C set by user
     procedure CMD_Done; // Internal handler called when command finishes
   public
-    CMD: TZDB2_Th_CMD; // The command being bridged ¨C set by Init
-    Mem64_And_State: TZDB2_Th_CMD_Mem64_And_State; // Result structure ¨C set by caller before Ready
+    CMD: TZDB2_Th_CMD; // The command being bridged ï¿½C set by Init
+    Mem64_And_State: TZDB2_Th_CMD_Mem64_And_State; // Result structure ï¿½C set by caller before Ready
     constructor Create;
     procedure Init(CMD_: TZDB2_Th_CMD);
     procedure Ready; // Enqueue the command
@@ -594,41 +623,41 @@ type
   // Main thread queue class. Manages a background thread that executes commands on a TZDB2_Core_Space.
   TZDB2_Th_Queue = class(TCore_Object_Intermediate)
   private
-    FInstance_Pool_Ptr: TZDB2_Th_Queue_Instance_Pool.PQueueStruct; // Pointer to this instance in the pool ¨C set by constructor
-    FCMD_Queue: TZDB2_Th_CMD_Queue; // Command queue ¨C created by constructor
-    FCMD_Execute_Thread_Is_Runing: Boolean; // Flag indicating thread is active ¨C set by Do_Th_Queue
-    FCMD_Execute_Thread_Is_Exit: Boolean; // Flag indicating thread has exited ¨C set by Do_Th_Queue
-    FCoreSpace_Fast_Append_Space: Boolean; // If true, use fast append ¨C set by user (default True)
-    FCoreSpace_Max_File_Size: Int64; // Maximum file size limit (<=0 = infinite) ¨C set by user
-    FCoreSpace_Auto_Append_Space: Boolean; // If true, auto-append space on no-space ¨C set by user (default True)
-    FCoreSpace_Mode: TZDB2_SpaceMode; // Operation mode ¨C set by constructor
-    FCoreSpace_CacheMemory: Int64; // Cache memory limit ¨C set by constructor
-    FCoreSpace_Delta: Int64; // Size increment when auto-append ¨C set by constructor
-    CoreSpace_BlockSize: Word; // Block size ¨C set by constructor
-    FCoreSpace_Cipher: IZDB2_Cipher; // Encryption interface ¨C set by constructor
-    FCoreSpace_IOHnd: TIOHnd; // I/O handle for the underlying space ¨C initialized by constructor
-    CoreSpace__: TZDB2_Core_Space; // The actual core space instance ¨C created by thread
+    FInstance_Pool_Ptr: TZDB2_Th_Queue_Instance_Pool.PQueueStruct; // Pointer to this instance in the pool ï¿½C set by constructor
+    FCMD_Queue: TZDB2_Th_CMD_Queue; // Command queue ï¿½C created by constructor
+    FCMD_Execute_Thread_Is_Runing: Boolean; // Flag indicating thread is active ï¿½C set by Do_Th_Queue
+    FCMD_Execute_Thread_Is_Exit: Boolean; // Flag indicating thread has exited ï¿½C set by Do_Th_Queue
+    FCoreSpace_Fast_Append_Space: Boolean; // If true, use fast append ï¿½C set by user (default True)
+    FCoreSpace_Max_File_Size: Int64; // Maximum file size limit (<=0 = infinite) ï¿½C set by user
+    FCoreSpace_Auto_Append_Space: Boolean; // If true, auto-append space on no-space ï¿½C set by user (default True)
+    FCoreSpace_Mode: TZDB2_SpaceMode; // Operation mode ï¿½C set by constructor
+    FCoreSpace_CacheMemory: Int64; // Cache memory limit ï¿½C set by constructor
+    FCoreSpace_Delta: Int64; // Size increment when auto-append ï¿½C set by constructor
+    CoreSpace_BlockSize: Word; // Block size ï¿½C set by constructor
+    FCoreSpace_Cipher: IZDB2_Cipher; // Encryption interface ï¿½C set by constructor
+    FCoreSpace_IOHnd: TIOHnd; // I/O handle for the underlying space ï¿½C initialized by constructor
+    CoreSpace__: TZDB2_Core_Space; // The actual core space instance ï¿½C created by thread
 
     // Database state (cached from core space)
-    FCoreSpace_State: TZDB2_Atom_SpaceState; // Atomic state of the space ¨C updated by thread
-    FLast_Modification: TTimeTick; // Last modification time ¨C updated by thread
-    FIs_Modification: Boolean; // Whether space is modified ¨C updated by thread
-    FCoreSpace_File_Size: Int64; // Current file size ¨C updated by thread
-    FCoreSpace_BlockCount: Integer; // Number of blocks ¨C updated by thread
-    FIs_OnlyRead: Boolean; // True if read-only ¨C set by constructor
-    FIs_Memory_Database: Boolean; // True if using memory stream ¨C set by constructor
-    FIs_File_Database: Boolean; // True if using file stream ¨C set by constructor
-    FDatabase_FileName: U_String; // File name (if file-based) ¨C set by constructor
-    FFragment_Buffer_Num: Int64; // Number of fragments in safe-flush stream ¨C updated by thread
-    FFragment_Buffer_Memory: Int64; // Memory used by fragments ¨C updated by thread
-    FQueue_Write_IO_Size: TAtomInt64; // Total size of pending write commands ¨C incremented/decremented by commands
+    FCoreSpace_State: TZDB2_Atom_SpaceState; // Atomic state of the space ï¿½C updated by thread
+    FLast_Modification: TTimeTick; // Last modification time ï¿½C updated by thread
+    FIs_Modification: Boolean; // Whether space is modified ï¿½C updated by thread
+    FCoreSpace_File_Size: Int64; // Current file size ï¿½C updated by thread
+    FCoreSpace_BlockCount: Integer; // Number of blocks ï¿½C updated by thread
+    FIs_OnlyRead: Boolean; // True if read-only ï¿½C set by constructor
+    FIs_Memory_Database: Boolean; // True if using memory stream ï¿½C set by constructor
+    FIs_File_Database: Boolean; // True if using file stream ï¿½C set by constructor
+    FDatabase_FileName: U_String; // File name (if file-based) ï¿½C set by constructor
+    FFragment_Buffer_Num: Int64; // Number of fragments in safe-flush stream ï¿½C updated by thread
+    FFragment_Buffer_Memory: Int64; // Memory used by fragments ï¿½C updated by thread
+    FQueue_Write_IO_Size: TAtomInt64; // Total size of pending write commands ï¿½C incremented/decremented by commands
 
   private
     // Background thread procedure
     procedure Do_Th_Queue(ThSender: TCompute);
     // Called when freeing a command from the queue
     procedure Do_Free_CMD(var p: TZDB2_Th_CMD);
-    // Handler for "no space" event from core space ¨C attempts auto-append
+    // Handler for "no space" event from core space ï¿½C attempts auto-append
     procedure Do_No_Space(Trigger: TZDB2_Core_Space; Siz_: Int64; var retry: Boolean);
     // Increment/decrement the write I/O size counter (used for flow control)
     procedure Inc_Queue_Wirte_IO_Size(siz: Int64);
@@ -692,6 +721,10 @@ type
     function Sync_GetData(Stream: TCore_Stream; ID: Integer): Boolean; overload;
     // Read a sub-range of data into a stream
     function Sync_Get_Position_Data_As_Stream(Stream: TCore_Stream; ID: Integer; Begin_Position, Read_Size: Int64): Boolean;
+    { Read the same sub-range out of every id in Batch_.Ids into the matching
+      stream, with one queue command. Returns how many rows came back, and fills
+      Batch_.Ok so a caller can skip a gap without losing the batch. }
+    function Sync_Get_Position_Batch(Batch_: PZDB2_Th_Position_Batch; Begin_Position, Read_Size: Int64): Integer;
     // Write from stream (replace or append)
     function Sync_SetData(Stream: TCore_Stream; var ID: Integer): Boolean; overload;
     function Sync_Append(Stream: TCore_Stream; var ID: Integer): Boolean; overload;
@@ -877,6 +910,75 @@ var
 
 implementation
 
+{ A/B switch for the wait itself: ZDB2_WAIT_QUANTUM=1 restores the old quantum-only
+  wait, so the cost of the poll can be measured instead of assumed. Read once and
+  cached, because this is consulted on every synchronous call. }
+var
+  Wait_Quantum_Only_Cache: Integer = -1;
+
+function Wait_Quantum_Only: Boolean;
+begin
+  if Wait_Quantum_Only_Cache < 0 then
+      Wait_Quantum_Only_Cache := Ord(SysUtils.GetEnvironmentVariable('ZDB2_WAIT_QUANTUM') = '1');
+  Result := Wait_Quantum_Only_Cache = 1;
+end;
+
+{ Diagnostic only: ZDB2_WAIT_SPIN=1 never sleeps, so the cost of a yield can be
+  separated from the cost of the command itself. Not a shipping mode - it burns a
+  core while it waits. }
+var
+  Wait_Spin_Only_Cache: Integer = -1;
+
+function Wait_Spin_Only: Boolean;
+begin
+  if Wait_Spin_Only_Cache < 0 then
+      Wait_Spin_Only_Cache := Ord(SysUtils.GetEnvironmentVariable('ZDB2_WAIT_SPIN') = '1');
+  Result := Wait_Spin_Only_Cache = 1;
+end;
+
+{ ZDB2_TRACE_QUEUE=1 prints, per executed command, how long it waited in the queue. }
+var
+  Queue_Trace_Cache: Integer = -1;
+
+function Queue_Trace_On: Boolean;
+begin
+  if Queue_Trace_Cache < 0 then
+      Queue_Trace_Cache := Ord(SysUtils.GetEnvironmentVariable('ZDB2_TRACE_QUEUE') = '1');
+  Result := Queue_Trace_Cache = 1;
+end;
+
+{ Synchronous callers wait for the worker thread by polling a plain state enum, so the
+  wait itself decides the cost of every read and write. TCompute.Sleep(1) waits for the
+  OS timer quantum on Windows (~15.6 ms): a row the worker answers in microseconds still
+  cost a quantum, and a per-row copy loop looked like a slow disk. Yield with Sleep(0) -
+  a yield, not a sleep - for a bounded slice of TIME, then fall back to the quantum so a
+  genuinely slow device releases the CPU instead of being busy-waited for the whole IO.
+
+  The budget is time, not rounds: 4000 yields can burn in well under a millisecond on a
+  fast machine, which dropped the wait into the quantum immediately and made the fix
+  look like it did nothing. }
+procedure Wait_CMD_Done(var State_: TCMD_State);
+const
+  C_Yield_Ms = 2;
+var
+  t0: TTimeTick;
+begin
+  if Wait_Spin_Only then
+    begin
+      while State_ = TCMD_State.csDefault do
+          TCompute.Sleep(0);
+      exit;
+    end;
+  t0 := GetTimeTick();
+  while State_ = TCMD_State.csDefault do
+    begin
+      if (not Wait_Quantum_Only) and (GetTimeTick() - t0 < C_Yield_Ms) then
+          TCompute.Sleep(0)
+      else
+          TCompute.Sleep(1);
+    end;
+end;
+
 constructor TZDB2_Th_CMD.Create(const ThEng_: TZDB2_Th_Queue);
 begin
   inherited Create;
@@ -901,6 +1003,8 @@ procedure TZDB2_Th_CMD.Ready(var State_: TCMD_State);
 begin
   State_Ptr := @State_;
   State_Ptr^ := TCMD_State.csDefault;
+  if Queue_Trace_On then
+      Ready_Tick := GetTimeTick();
   Engine.FCMD_Queue.Push(self);
 end;
 
@@ -1035,6 +1139,52 @@ begin
   inherited Create(ThEng_);
   Param_Stream := Stream;
   Param_ID := ID;
+  Param_Begin_Position := Begin_Position;
+  Param_Read_Size := Read_Size;
+  Init();
+end;
+
+{ One command, many reads. This exists because a table open needs the header of
+  every row and one command per row cost one queue round trip per row: 100k rows
+  measured 17.7 s, of which the actual IO was a rounding error. A row whose id the
+  block space refuses is recorded in Ok as False and the loop continues: a gap in
+  the middle of a table must not throw away the whole scan.
+
+  The command marks itself csError only when the whole batch is unusable (no
+  streams, mismatched lengths), so the caller can still tell "the engine failed"
+  from "these particular rows are gone". }
+procedure TZDB2_Th_CMD_Get_Position_Batch.DoExecute(CoreSpace__: TZDB2_Core_Space;
+  State: PCMD_State);
+var
+  i, n: Integer;
+begin
+  if Param_Batch = nil then
+    begin
+      State^ := TCMD_State.csError;
+      exit;
+    end;
+  n := Length(Param_Batch^.Ids);
+  if (n = 0) or (Length(Param_Batch^.Streams) <> n) or (Length(Param_Batch^.Ok) <> n) then
+    begin
+      State^ := TCMD_State.csError;
+      exit;
+    end;
+  for i := 0 to n - 1 do
+    begin
+      try
+          Param_Batch^.Ok[i] := CoreSpace__.Read_Position(Param_Batch^.Streams[i],
+            Param_Batch^.Ids[i], Param_Begin_Position, Param_Read_Size) > 0;
+      except
+          Param_Batch^.Ok[i] := False;
+      end;
+    end;
+end;
+
+constructor TZDB2_Th_CMD_Get_Position_Batch.Create(const ThEng_: TZDB2_Th_Queue;
+  Batch_: PZDB2_Th_Position_Batch; Begin_Position, Read_Size: Int64);
+begin
+  inherited Create(ThEng_);
+  Param_Batch := Batch_;
   Param_Begin_Position := Begin_Position;
   Param_Read_Size := Read_Size;
   Init();
@@ -1448,6 +1598,8 @@ end;
 procedure TZDB2_Th_CMD_Rebuild_And_Get_Sequence_Table.DoExecute(CoreSpace__: TZDB2_Core_Space; State: PCMD_State);
 var
   R_: TCMD_State;
+  Arry: TZDB2_BlockHandle;
+  i, j, dropped: Integer;
 begin
   R_ := TCMD_State.csDone;
 
@@ -1464,7 +1616,34 @@ begin
     end;
 
   // rebuild identifier
-  Table_Ptr^ := CoreSpace__.BuildTableID;
+  { P0.5c: the map is the authority after an unclean shutdown, but it can also list
+    a block whose payload never reached the device (the batch written since the last
+    checkpoint). Structure is fine, the bytes are zeros, and the row reads back as a
+    ghost. Open is quiescent - no writer can be filling a block - so this is the one
+    place where "the payload is not there" can be decided safely and acted on:
+    drop those ids instead of publishing rows that cannot be read. }
+  begin
+    Arry := CoreSpace__.BuildTableID;
+    j := 0;
+    dropped := 0;
+    for i := 0 to length(Arry) - 1 do
+      if CoreSpace__.Payload_Present(Arry[i]) then
+        begin
+          Arry[j] := Arry[i];
+          inc(j);
+        end
+      else
+          inc(dropped);
+    if dropped > 0 then
+      begin
+        SetLength(Arry, j);
+        if CoreSpace__.Diag_Trace_On then
+            CoreSpace__.WarningInfo(PFormat('seq rebuild: %d blocks without payload dropped, %d kept',
+              [dropped, j]));
+      end;
+    Table_Ptr^ := Arry;
+    SetLength(Arry, 0);
+  end;
   State^ := R_;
 end;
 
@@ -1479,23 +1658,104 @@ procedure TZDB2_Th_CMD_Get_And_Clean_Sequence_Table.DoExecute(CoreSpace__: TZDB2
 var
   R_: TCMD_State;
   Mem64: TMem64;
+  ok: Boolean;
+  i, j, k, dropped: Integer;
 begin
   R_ := TCMD_State.csDone;
   if (PSequence_Table_Head(@CoreSpace__.UserCustomHeader^[0])^.Identifier = C_Sequence_Table_Identifier) and
     CoreSpace__.Check(PSequence_Table_Head(@CoreSpace__.UserCustomHeader^[0])^.ID) then
     begin
       // read identifier
+      ok := False;
       Mem64 := TMem64.Create;
       if CoreSpace__.ReadData(Mem64, PSequence_Table_Head(@CoreSpace__.UserCustomHeader^[0])^.ID) then
         begin
           SetLength(Table_Ptr^, Mem64.Size shr 2);
           if length(Table_Ptr^) > 0 then
               CopyPtr(Mem64.Memory, @Table_Ptr^[0], length(Table_Ptr^) shl 2);
-          DisposeObject(Mem64);
+          ok := True;
+        end;
+      DisposeObject(Mem64);
+      { P0.3d: a truncated tail can take the sequence block while leaving the space
+        map complete - the head then still passes Check but reads back empty or not
+        at all. An empty index over a map with used blocks is not a valid state:
+        rebuild it from the map instead of reporting a database with no rows. }
+      { P0.5b: the sequence block is written and fsynced *before* the space table is
+        published - that is the only ordering that lets the id list survive a torn
+        publish, but it also means a kill in between leaves a *newer* sequence on
+        top of an *older* map. Those ids have no block in the map at all, so reading
+        them back fails and the probe counts them as "ghost rows" (rows=N, bad=64).
+        Intersect with the map: an id whose block chain is gone never committed. }
+      if ok and (length(Table_Ptr^) > 0) then
+        begin
+          j := 0;
+          dropped := 0;
+          for i := 0 to length(Table_Ptr^) - 1 do
+            if CoreSpace__.Check(Table_Ptr^[i]) then
+              begin
+                Table_Ptr^[j] := Table_Ptr^[i];
+                inc(j);
+              end
+            else
+                inc(dropped);
+          if dropped > 0 then
+            begin
+              SetLength(Table_Ptr^, j);
+              ok := True;
+              if CoreSpace__.Diag_Trace_On then
+                  CoreSpace__.WarningInfo(PFormat('seq prune: %d ghost ids dropped, %d kept',
+                    [dropped, j]));
+              if (not Engine.FCoreSpace_IOHnd.IsOnlyRead) and (j = 0) then
+                begin
+                  FillPtr(@CoreSpace__.UserCustomHeader^[0], SizeOf(TSequence_Table_Head), 0);
+                  CoreSpace__.Header_Needs_Republish();
+                  R_ := TCMD_State.csDone;
+                end;
+            end;
+          { P0.5c: a checkpoint can publish a block whose payload never reached the
+            device (the batch written since the previous checkpoint). The structure
+            checks pass because the map says used; the bytes are zeros. Walk back
+            from the end while the payload is missing - those ids never committed -
+            and drop them. Open is the one place with no writer in flight, so this
+            cannot race the thread that is still filling a block. }
+          k := length(Table_Ptr^) - 1;
+          while (k >= 0) and (not CoreSpace__.Payload_Present(Table_Ptr^[k])) do
+              dec(k);
+          if k < length(Table_Ptr^) - 1 then
+            begin
+              if CoreSpace__.Diag_Trace_On then
+                  CoreSpace__.WarningInfo(PFormat('seq tail: %d ids without payload dropped (kept %d)',
+                    [length(Table_Ptr^) - 1 - k, k + 1]));
+              SetLength(Table_Ptr^, k + 1);
+              ok := True;
+            end;
+        end;
+      if (not ok) or ((length(Table_Ptr^) = 0) and (CoreSpace__.Used_Block_Count > 0)) then
+        begin
+          Table_Ptr^ := CoreSpace__.BuildTableID;
+          { the rebuild walks the space map, which still lists the un-delivered tail:
+            apply the same payload test so a rebuilt index cannot resurrect ghosts }
+          k := length(Table_Ptr^) - 1;
+          while (k >= 0) and (not CoreSpace__.Payload_Present(Table_Ptr^[k])) do
+              dec(k);
+          if k < length(Table_Ptr^) - 1 then
+            begin
+              if CoreSpace__.Diag_Trace_On then
+                  CoreSpace__.WarningInfo(PFormat('seq rebuild tail: %d ids without payload dropped (kept %d)',
+                    [length(Table_Ptr^) - 1 - k, k + 1]));
+              SetLength(Table_Ptr^, k + 1);
+            end;
+          if CoreSpace__.Diag_Trace_On then
+              CoreSpace__.WarningInfo(PFormat('seq fallback: readok=%d used=%d ids=%d',
+                [Ord(ok), CoreSpace__.Used_Block_Count, length(Table_Ptr^)]));
+          R_ := TCMD_State.csDone;
+          if not Engine.FCoreSpace_IOHnd.IsOnlyRead then
+            begin
+              FillPtr(@CoreSpace__.UserCustomHeader^[0], SizeOf(TSequence_Table_Head), 0);
+              CoreSpace__.Header_Needs_Republish();
+            end;
         end
-      else
-          R_ := TCMD_State.csError;
-      if not Engine.FCoreSpace_IOHnd.IsOnlyRead then
+      else if not Engine.FCoreSpace_IOHnd.IsOnlyRead then
         begin
           // remove identifier
           if not CoreSpace__.RemoveData(PSequence_Table_Head(@CoreSpace__.UserCustomHeader^[0])^.ID, False) then
@@ -1878,7 +2138,7 @@ begin
       OnResult_M(Mem64_And_State);
   if Assigned(OnResult_P) then
       OnResult_P(Mem64_And_State);
-  DelayFreeObj(1.0, self);
+  ZDB2_Delay_Free_Object(Self, 500);
 end;
 
 constructor TZDB2_Th_CMD_Bridge_Mem64_And_State.Create;
@@ -1911,7 +2171,7 @@ begin
       OnResult_M(Stream_And_State);
   if Assigned(OnResult_P) then
       OnResult_P(Stream_And_State);
-  DelayFreeObj(1.0, self);
+  ZDB2_Delay_Free_Object(Self, 500);
 end;
 
 constructor TZDB2_Th_CMD_Bridge_Stream_And_State.Create;
@@ -1944,7 +2204,7 @@ begin
       OnResult_M(ID_And_State);
   if Assigned(OnResult_P) then
       OnResult_P(ID_And_State);
-  DelayFreeObj(1.0, self);
+  ZDB2_Delay_Free_Object(Self, 500);
 end;
 
 constructor TZDB2_Th_CMD_Bridge_ID_And_State.Create;
@@ -1977,7 +2237,7 @@ begin
       OnResult_M(State);
   if Assigned(OnResult_P) then
       OnResult_P(State);
-  DelayFreeObj(1.0, self);
+  ZDB2_Delay_Free_Object(Self, 500);
 end;
 
 constructor TZDB2_Th_CMD_Bridge_State.Create;
@@ -2006,6 +2266,7 @@ var
   LTK, Tmp_TK, L_State_TK: TTimeTick;
   CMD_: TZDB2_Th_CMD;
   Sleep__: Integer;
+  Trace_T0: TTimeTick;
 begin
   ThSender.Thread_Info := ClassName;
 
@@ -2037,6 +2298,12 @@ begin
       if FCMD_Queue.Num > 0 then
         begin
           CMD_ := FCMD_Queue.First^.Data;
+          { ZDB2_TRACE_QUEUE=1 prints how long a command sat in the queue before the
+            worker picked it up and how long Execute itself took, which separates "the
+            engine is slow per call" from "the worker was asleep". Gated: no clock
+            call at all when off. }
+          if Queue_Trace_On and (CMD_ <> nil) then
+              Trace_T0 := GetTimeTick();
           try
             if CMD_ <> nil then // check exception
                 CMD_.Execute();
@@ -2048,19 +2315,33 @@ begin
           except
           end;
 
+          if Queue_Trace_On and (CMD_ <> nil) then
+              WriteLn(Format('q_exec left=%d waited_ms=%d exec_ms=%d',
+                [FCMD_Queue.Num, Trace_T0 - CMD_.Ready_Tick, GetTimeTick() - Trace_T0]));
+
           LTK := GetTimeTick();
-          if FCMD_Queue.Num > 0 then
-              Sleep__ := 0
-          else
-              Sleep__ := 1;
+          { A synchronous caller is waiting on the state we just set, and it usually
+            posts the next command immediately - a row read is a header read plus a
+            body read. Sleeping even 1 ms here costs a full OS quantum (15.6 ms on
+            Windows), so a single row read paid two of them: 31 ms per row measured,
+            against microseconds of real work. Yield instead; the idle branch below
+            decides when to back off. }
+          Sleep__ := 0;
         end
       else
         begin
+          { An idle engine must not make the next command wait for a poll. A grid
+            scroll issues one read per visible row, and the old tiers slept 10 ms and
+            then 100 ms once the queue had been quiet for a second or five, which
+            turned every single row read on an idle engine into a 48 ms average stall
+            (measured by probe_read_speed; the row itself costs microseconds). Yield
+            instead for a short hot window so a burst of commands runs back to back,
+            and cap the cold poll at a few milliseconds. }
           Tmp_TK := GetTimeTick() - LTK;
-          if Tmp_TK > 5000 then
-              Sleep__ := 100
+          if Tmp_TK < 250 then
+              Sleep__ := 0
           else if Tmp_TK > 1000 then
-              Sleep__ := 10
+              Sleep__ := 5
           else
               Sleep__ := 1;
         end;
@@ -2225,8 +2506,7 @@ var
   tmp: TCMD_State;
 begin
   TZDB2_Th_CMD_Get_Block_As_Mem64.Create(self, Mem64, ID, Block_Index, Block_Offset, Block_Read_Size).Ready(tmp);
-  while tmp = TCMD_State.csDefault do
-      TCompute.Sleep(1);
+  Wait_CMD_Done(tmp);
   Result := tmp = TCMD_State.csDone;
 end;
 
@@ -2239,8 +2519,7 @@ begin
   inst_ := TZDB2_Th_CMD_Modify_Block_From_Mem64.Create(self, Mem64, ID, Block_Index, Block_Offset);
   inst_.AutoFree_Data := False;
   inst_.Ready(tmp);
-  while tmp = TCMD_State.csDefault do
-      TCompute.Sleep(1);
+  Wait_CMD_Done(tmp);
   Result := tmp = TCMD_State.csDone;
 end;
 
@@ -2249,8 +2528,7 @@ var
   tmp: TCMD_State;
 begin
   TZDB2_Th_CMD_Get_Data_As_Mem64.Create(self, Mem64, ID).Ready(tmp);
-  while tmp = TCMD_State.csDefault do
-      TCompute.Sleep(1);
+  Wait_CMD_Done(tmp);
   Result := tmp = TCMD_State.csDone;
 end;
 
@@ -2262,8 +2540,7 @@ begin
       exit(Sync_Append(Mem64, ID));
   Inc_Queue_Wirte_IO_Size(Mem64.Size);
   TZDB2_Th_CMD_Set_Data_From_Mem64.Create(self, Mem64, ID).Ready(tmp);
-  while tmp = TCMD_State.csDefault do
-      TCompute.Sleep(1);
+  Wait_CMD_Done(tmp);
   Result := tmp = TCMD_State.csDone;
 end;
 
@@ -2273,8 +2550,7 @@ var
 begin
   Inc_Queue_Wirte_IO_Size(Mem64.Size);
   TZDB2_Th_CMD_Append_From_Mem64.Create(self, Mem64, ID).Ready(tmp);
-  while tmp = TCMD_State.csDefault do
-      TCompute.Sleep(1);
+  Wait_CMD_Done(tmp);
   Result := tmp = TCMD_State.csDone;
 end;
 
@@ -2283,8 +2559,7 @@ var
   tmp: TCMD_State;
 begin
   TZDB2_Th_CMD_Get_Data_As_Stream.Create(self, Stream, ID).Ready(tmp);
-  while tmp = TCMD_State.csDefault do
-      TCompute.Sleep(1);
+  Wait_CMD_Done(tmp);
   Result := tmp = TCMD_State.csDone;
 end;
 
@@ -2293,11 +2568,31 @@ var
   tmp: TCMD_State;
 begin
   TZDB2_Th_CMD_Get_Position_Data_As_Stream.Create(self, Stream, ID, Begin_Position, Read_Size).Ready(tmp);
-  while tmp = TCMD_State.csDefault do
-      TCompute.Sleep(1);
+  Wait_CMD_Done(tmp);
   Result := tmp = TCMD_State.csDone;
 end;
 
+function TZDB2_Th_Queue.Sync_Get_Position_Batch(Batch_: PZDB2_Th_Position_Batch;
+  Begin_Position, Read_Size: Int64): Integer;
+var
+  tmp: TCMD_State;
+  i: Integer;
+begin
+  Result := 0;
+  if (Batch_ = nil) or (Length(Batch_^.Ids) = 0) then
+      exit;
+  if Length(Batch_^.Streams) <> Length(Batch_^.Ids) then
+      exit;
+  if Length(Batch_^.Ok) <> Length(Batch_^.Ids) then
+      SetLength(Batch_^.Ok, Length(Batch_^.Ids));
+  for i := 0 to Length(Batch_^.Ok) - 1 do
+      Batch_^.Ok[i] := False;
+  TZDB2_Th_CMD_Get_Position_Batch.Create(self, Batch_, Begin_Position, Read_Size).Ready(tmp);
+  Wait_CMD_Done(tmp);
+  for i := 0 to Length(Batch_^.Ok) - 1 do
+    if Batch_^.Ok[i] then
+        inc(Result);
+end;
 function TZDB2_Th_Queue.Sync_SetData(Stream: TCore_Stream; var ID: Integer): Boolean;
 var
   tmp: TCMD_State;
@@ -2306,8 +2601,7 @@ begin
       exit(Sync_Append(Stream, ID));
   Inc_Queue_Wirte_IO_Size(Stream.Size);
   TZDB2_Th_CMD_Set_Data_From_Stream.Create(self, Stream, ID).Ready(tmp);
-  while tmp = TCMD_State.csDefault do
-      TCompute.Sleep(1);
+  Wait_CMD_Done(tmp);
   Result := tmp = TCMD_State.csDone;
 end;
 
@@ -2317,8 +2611,7 @@ var
 begin
   Inc_Queue_Wirte_IO_Size(Stream.Size);
   TZDB2_Th_CMD_Append_From_Stream.Create(self, Stream, ID).Ready(tmp);
-  while tmp = TCMD_State.csDefault do
-      TCompute.Sleep(1);
+  Wait_CMD_Done(tmp);
   Result := tmp = TCMD_State.csDone;
 end;
 
@@ -2333,8 +2626,7 @@ begin
       Inc_Queue_Wirte_IO_Size(Arry_Size);
       Ready(tmp);
     end;
-  while tmp = TCMD_State.csDefault do
-      TCompute.Sleep(1);
+  Wait_CMD_Done(tmp);
   Result := tmp = TCMD_State.csDone;
 end;
 
@@ -2347,8 +2639,7 @@ begin
       Inc_Queue_Wirte_IO_Size(Arry_Size);
       Ready(tmp);
     end;
-  while tmp = TCMD_State.csDefault do
-      TCompute.Sleep(1);
+  Wait_CMD_Done(tmp);
   Result := tmp = TCMD_State.csDone;
 end;
 
@@ -2363,8 +2654,7 @@ begin
       Inc_Queue_Wirte_IO_Size(Arry_Size);
       Ready(tmp);
     end;
-  while tmp = TCMD_State.csDefault do
-      TCompute.Sleep(1);
+  Wait_CMD_Done(tmp);
   Result := tmp = TCMD_State.csDone;
 end;
 
@@ -2377,8 +2667,7 @@ begin
       Inc_Queue_Wirte_IO_Size(Arry_Size);
       Ready(tmp);
     end;
-  while tmp = TCMD_State.csDefault do
-      TCompute.Sleep(1);
+  Wait_CMD_Done(tmp);
   Result := tmp = TCMD_State.csDone;
 end;
 
@@ -2393,8 +2682,7 @@ begin
       Inc_Queue_Wirte_IO_Size(Arry_Size);
       Ready(tmp);
     end;
-  while tmp = TCMD_State.csDefault do
-      TCompute.Sleep(1);
+  Wait_CMD_Done(tmp);
   Result := tmp = TCMD_State.csDone;
 end;
 
@@ -2407,8 +2695,7 @@ begin
       Inc_Queue_Wirte_IO_Size(Arry_Size);
       Ready(tmp);
     end;
-  while tmp = TCMD_State.csDefault do
-      TCompute.Sleep(1);
+  Wait_CMD_Done(tmp);
   Result := tmp = TCMD_State.csDone;
 end;
 
@@ -2417,8 +2704,7 @@ var
   tmp: TCMD_State;
 begin
   TZDB2_Th_CMD_Remove.Create(self, ID).Ready(tmp);
-  while tmp = TCMD_State.csDefault do
-      TCompute.Sleep(1);
+  Wait_CMD_Done(tmp);
   Result := tmp = TCMD_State.csDone;
 end;
 
@@ -2427,8 +2713,7 @@ var
   tmp: TCMD_State;
 begin
   TZDB2_Th_CMD_Flush.Create(self).Ready(tmp);
-  while tmp = TCMD_State.csDefault do
-      TCompute.Sleep(1);
+  Wait_CMD_Done(tmp);
   Result := tmp = TCMD_State.csDone;
 end;
 
@@ -2437,8 +2722,7 @@ var
   tmp: TCMD_State;
 begin
   TZDB2_Th_CMD_NOP.Create(self, nil).Ready(tmp);
-  while tmp = TCMD_State.csDefault do
-      TCompute.Sleep(1);
+  Wait_CMD_Done(tmp);
   Result := tmp = TCMD_State.csDone;
 end;
 
@@ -2447,8 +2731,7 @@ var
   tmp: TCMD_State;
 begin
   TZDB2_Th_CMD_Rebuild_And_Get_Sequence_Table.Create(self, Table_).Ready(tmp);
-  while tmp = TCMD_State.csDefault do
-      TCompute.Sleep(1);
+  Wait_CMD_Done(tmp);
   Result := tmp = TCMD_State.csDone;
 end;
 
@@ -2457,8 +2740,7 @@ var
   tmp: TCMD_State;
 begin
   TZDB2_Th_CMD_Get_And_Clean_Sequence_Table.Create(self, Table_).Ready(tmp);
-  while tmp = TCMD_State.csDefault do
-      TCompute.Sleep(1);
+  Wait_CMD_Done(tmp);
   Result := tmp = TCMD_State.csDone;
 end;
 
@@ -2467,8 +2749,7 @@ var
   tmp: TCMD_State;
 begin
   TZDB2_Th_CMD_Get_ID_Size_From_Sequence_Table.Create(self, Table_, ID_Size_Buffer).Ready(tmp);
-  while tmp = TCMD_State.csDefault do
-      TCompute.Sleep(1);
+  Wait_CMD_Done(tmp);
   Result := tmp = TCMD_State.csDone;
 end;
 
@@ -2477,8 +2758,7 @@ var
   tmp: TCMD_State;
 begin
   TZDB2_Th_CMD_Flush_Sequence_Table.Create(self, @Table_).Ready(tmp);
-  while tmp = TCMD_State.csDefault do
-      TCompute.Sleep(1);
+  Wait_CMD_Done(tmp);
   Result := tmp = TCMD_State.csDone;
 end;
 
@@ -2505,8 +2785,7 @@ var
   tmp: TCMD_State;
 begin
   TZDB2_Th_CMD_Flush_External_Header.Create(self, Header_Data).Ready(tmp);
-  while tmp = TCMD_State.csDefault do
-      TCompute.Sleep(1);
+  Wait_CMD_Done(tmp);
   Result := tmp = TCMD_State.csDone;
 end;
 
@@ -2515,8 +2794,7 @@ var
   tmp: TCMD_State;
 begin
   TZDB2_Th_CMD_Get_And_Reset_External_Header.Create(self, Header_Data).Ready(tmp);
-  while tmp = TCMD_State.csDefault do
-      TCompute.Sleep(1);
+  Wait_CMD_Done(tmp);
   Result := tmp = TCMD_State.csDone;
 end;
 
@@ -2526,8 +2804,7 @@ var
   tmp: TCMD_State;
 begin
   TZDB2_Th_CMD_Extract_To.Create(self, @Input_, Dest_Th_Engine_, @Output_).Ready(tmp);
-  while tmp = TCMD_State.csDefault do
-      TCompute.Sleep(1);
+  Wait_CMD_Done(tmp);
   Result := tmp = TCMD_State.csDone;
 end;
 
@@ -2539,8 +2816,7 @@ begin
   inst_ := TZDB2_Th_CMD_Extract_To.Create(self, @Input_, Dest_Th_Engine_, @Output_);
   inst_.Aborted := Aborted;
   inst_.Ready(tmp);
-  while tmp = TCMD_State.csDefault do
-      TCompute.Sleep(1);
+  Wait_CMD_Done(tmp);
   Result := tmp = TCMD_State.csDone;
 end;
 
@@ -2631,8 +2907,7 @@ var
   tmp: TCMD_State;
 begin
   TZDB2_Th_CMD_Format_Custom_Space.Create(self, Space_, Block_, OnProgress_).Ready(tmp);
-  while tmp = TCMD_State.csDefault do
-      TCompute.Sleep(1);
+  Wait_CMD_Done(tmp);
   Result := tmp = TCMD_State.csDone;
 end;
 
@@ -2641,8 +2916,7 @@ var
   tmp: TCMD_State;
 begin
   TZDB2_Th_CMD_Fast_Format_Custom_Space.Create(self, Space_, Block_).Ready(tmp);
-  while tmp = TCMD_State.csDefault do
-      TCompute.Sleep(1);
+  Wait_CMD_Done(tmp);
   Result := tmp = TCMD_State.csDone;
 end;
 
@@ -2651,8 +2925,7 @@ var
   tmp: TCMD_State;
 begin
   TZDB2_Th_CMD_Append_Custom_Space.Create(self, Space_, Block_, OnProgress_).Ready(tmp);
-  while tmp = TCMD_State.csDefault do
-      TCompute.Sleep(1);
+  Wait_CMD_Done(tmp);
   Result := tmp = TCMD_State.csDone;
 end;
 
@@ -2661,8 +2934,7 @@ var
   tmp: TCMD_State;
 begin
   TZDB2_Th_CMD_Fast_Append_Custom_Space.Create(self, Space_, Block_).Ready(tmp);
-  while tmp = TCMD_State.csDefault do
-      TCompute.Sleep(1);
+  Wait_CMD_Done(tmp);
   Result := tmp = TCMD_State.csDone;
 end;
 
@@ -3933,4 +4205,3 @@ finalization
 DisposeObjectAndNil(ZDB2_Th_Queue_Instance_Pool__);
 
 end.
- 

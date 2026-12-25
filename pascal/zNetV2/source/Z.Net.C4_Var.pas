@@ -1870,4 +1870,3 @@ initialization
 RegisterC40('Var', TC40_Var_Service, TC40_Var_Client);
 
 end.
- 

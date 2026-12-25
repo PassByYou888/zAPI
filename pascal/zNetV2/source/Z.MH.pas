@@ -142,4 +142,3 @@ DisposeObject(MHStatusCritical);
 OnDoStatusHook := OriginDoStatusHook;
 
 end.
- 

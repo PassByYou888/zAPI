@@ -64,6 +64,22 @@ uses
 const
   INVALID_HANDLE_VALUE__ = THandle(-1);
 
+  /// <summary>
+  ///   Number of accept operations that are kept posted per listener.
+  ///   With a shallow pipeline (one accept per I/O thread) a burst of
+  ///   connects drains slower than it arrives, the kernel backlog overflows
+  ///   and the excess connects are reset - which looks like random connect
+  ///   failures under load. A deeper pipeline keeps the backlog short.
+  /// </summary>
+  C_Cross_Accept_Depth = 64;
+
+  /// <summary>
+  ///   Requested listen backlog. The kernel may clamp it (Windows and Linux
+  ///   both do), but asking for a large value is what allows thousands of
+  ///   simultaneous connects to sit in the queue while they are accepted.
+  /// </summary>
+  C_Cross_Listen_Backlog = 4096;
+
   // UID categories: high 2 bits indicate the object type
   UID_RAW = $0;
   UID_LISTEN = $1;
@@ -80,6 +96,11 @@ const
   IPv6_LOCAL = '::1';
 
 type
+  { *
+    * 前向声明：ICrossSocket / TCrossData 都要引用引擎类，引擎类在后面才声明。
+  }
+  TAbstractCrossSocket = class;
+
   ECrossSocket = class(Exception);
 
   ICrossSocket = interface;
@@ -270,6 +291,17 @@ type
       const ACallback: TProc_ICrossConnection_Boolean = nil);
 
     /// <summary>
+    ///   Initiate an outbound connection from a specific local address.
+    ///   Useful for multi homed hosts and for load generators that must open
+    ///   more connections than one source address allows (the ephemeral port
+    ///   range is per source address).
+    /// @param ALocalHost local address to bind first; empty = system choice
+    /// </summary>
+    procedure Connect_From(const AHost: SystemString; APort: Word;
+      const ALocalHost: SystemString;
+      const ACallback: TProc_ICrossConnection_Boolean = nil);
+
+    /// <summary>
     /// Send data on a connection. The buffer must remain valid until the callback fires.
     /// @param AConnection the target connection
     /// @param ABuf       data pointer
@@ -295,6 +327,12 @@ type
     procedure CloseAll;
 
     /// <summary>
+    ///   Stop the engine: close everything, wake and join the worker threads,
+    ///   release the backend handles. Idempotent and terminal.
+    /// </summary>
+    procedure Shutdown;
+
+    /// <summary>
     /// Disconnect all connections gracefully (data is sent before closing).
     /// </summary>
     procedure DisconnectAll;
@@ -306,9 +344,9 @@ type
     procedure UnlockListens;
 
     // --- Factory methods (overridden by platform implementations) ---
-    function CreateConnection(AOwner: ICrossSocket; AClientSocket: THandle;
+    function CreateConnection(AOwner: TAbstractCrossSocket; AClientSocket: THandle;
       AConnectType: TConnectType): ICrossConnection;
-    function CreateListen(AOwner: ICrossSocket; AListenSocket: THandle;
+    function CreateListen(AOwner: TAbstractCrossSocket; AListenSocket: THandle;
       AFamily, ASockType, AProtocol: Integer): ICrossListen;
 
     // --- Internal event triggers (used by platform code) ---
@@ -339,7 +377,13 @@ type
   private
     class var FCrossUID: UInt64; // global counter for unique IDs (62 bits)
   private
-    FOwner: ICrossSocket;
+    { *
+      * FOwner 是弱引用（裸对象指针，不参与引用计数）。
+      * 引擎用 FConnections / FListens 强引用连接与监听对象；如果这里再强引用引擎，
+      * 就形成"引擎 -> 连接 -> 引擎"的引用环，宿主写 Engine := nil 时计数永远回不到 0，
+      * 引擎连同它的 socket 全部泄漏（实测 200 连接每轮漏 78 个句柄）。
+    }
+    FOwner: TAbstractCrossSocket;
     FUID: UInt64;
     FSocket: THandle;
     FLocalAddr: SystemString;
@@ -363,7 +407,7 @@ type
     procedure SetUserObject(const AValue: TCore_Object);
     procedure SetUserInterface(const AValue: IInterface);
   public
-    constructor Create(AOwner: ICrossSocket; ASocket: THandle); virtual;
+    constructor Create(AOwner: TAbstractCrossSocket; ASocket: THandle); virtual;
     destructor Destroy; override;
 
     procedure UpdateAddr; virtual;
@@ -397,7 +441,7 @@ type
     function GetProtocol: Integer;
     function GetIsClosed: Boolean; override;
   public
-    constructor Create(AOwner: ICrossSocket; AListenSocket: THandle;
+    constructor Create(AOwner: TAbstractCrossSocket; AListenSocket: THandle;
       AFamily, ASockType, AProtocol: Integer); reintroduce; virtual;
 
     procedure Close; override;
@@ -411,12 +455,36 @@ type
 
   { *
     * Abstract implementation of ICrossConnection.
-    * Holds peer address, port, connection type, and status.
-    * Provides a default DirectSend that wraps the platform‑specific Send.
+    *
+    * Concurrency note (IMPORTANT):
+    *   Close() and Disconnect() may be invoked simultaneously from:
+    *     - the framework's main thread (through TPeerIO.Disconnect),
+    *     - the CrossSocket I/O thread (through _HandleRead / _HandleAccept /
+    *       _HandleConnect).
+    *
+    *   A naive "guard flag" stored as an instance field is NOT safe: the
+    *   guard field itself would have to be read/written, and if the object
+    *   has already been freed by the winning thread, that access becomes a
+    *   use-after-free (FastMM reports "block has been modified after being
+    *   freed").
+    *
+    *   The correct approach used here:
+    *     1. FLifeCycleLock is a CLASS-level lock, so it survives even when
+    *        the instance has been destroyed. Close() and Disconnect() are
+    *        serialized through it.
+    *     2. Both methods take an interface reference to Self (LSelf) at the
+    *        very beginning. That reference keeps the object alive for the
+    *        whole duration of the call, so no code inside may observe a
+    *        freed instance.
   }
   TAbstractCrossConnection = class(TCrossData, ICrossConnection)
   public const
     SND_BUF_SIZE = 16384; // default send chunk size (not used in all platforms)
+  public
+    // Class-level lifecycle lock. Serializes Close()/Disconnect() across
+    // all connection instances and all threads. Initialized in the unit's
+    // initialization section, freed in finalization.
+    class var FLifeCycleLock: TCritical;
   private
     FPeerAddr: SystemString;
     FPeerPort: Word;
@@ -442,8 +510,9 @@ type
     procedure DirectSend(ABuffer: Pointer; ACount: Integer;
       const ACallback: TProc_ICrossConnection_Boolean = nil); virtual;
   public
-    constructor Create(AOwner: ICrossSocket; AClientSocket: THandle;
+    constructor Create(AOwner: TAbstractCrossSocket; AClientSocket: THandle;
       AConnectType: TConnectType); reintroduce; virtual;
+    destructor Destroy; override;
 
     procedure UpdateAddr; override;
     procedure Close; override;
@@ -469,7 +538,7 @@ type
   }
   TDirectSend_Bridge_ = class
   public
-    FOwner: ICrossSocket;
+    FOwner: TAbstractCrossSocket;   // 同上：弱引用，避免引用环
     LBuffer: Pointer;
     ACount: Integer;
     ACallback: TProc_ICrossConnection_Boolean;
@@ -479,15 +548,22 @@ type
   { *
     * Worker thread that continuously calls ProcessIoEvent.
     * Each instance runs its own loop on a separate thread.
+    *
+    * The engine reference is deliberately a *non owning* raw reference: the
+    * engine owns its threads and joins them in StopLoop before it is freed.
+    * Holding an ICrossSocket interface here would create the cycle
+    * engine -> threads -> engine, and then neither the destructor nor
+    * StopLoop would ever run: the engine would leak and its threads would
+    * keep calling user callbacks after the program has finished.
   }
   TIoEventThread = class(TThread)
   private
-    FCrossSocket: ICrossSocket;
+    FCrossSocket: TAbstractCrossSocket;
   protected
     procedure Execute; override;
   public
-    IO_Is_Busy: Boolean; // True while the thread is alive
-    constructor Create(ACrossSocket: ICrossSocket); reintroduce;
+    IO_Is_Busy: Boolean; // True until Execute returns
+    constructor Create(ACrossSocket: TAbstractCrossSocket); reintroduce;
   end;
 
   { *
@@ -495,14 +571,21 @@ type
     * Manages connection/listen dictionaries, event callbacks, and threading.
     * All platform implementations (IOCP, Epoll, Kqueue) inherit from this.
   }
-  TAbstractCrossSocket = class abstract(TCore_InterfacedObject_Intermediate, ICrossSocket)
+  // NOTE: TCore_InterfacedObject stubs _AddRef/_Release (they always return 1 and
+  // never free), which is fine for objects that are freed by hand. An engine is
+  // used through ICrossSocket and hosts write `Engine := nil`, so it needs the
+  // real reference counting of TInterfacedObject: otherwise every engine ever
+  // created stays alive together with its dictionaries and locks.
+  TAbstractCrossSocket = class abstract(TInterfacedObject, ICrossSocket)
   protected const
     RCV_BUF_SIZE = 32768; // per‑thread receive buffer size
   protected
     class threadvar
       FRecvBuf: array [0 .. RCV_BUF_SIZE - 1] of Byte; // thread‑local receive buffer
   protected
-    FIoThreads: Integer; // number of I/O threads requested
+    FIoThreads: Integer;   // number of I/O threads requested
+    FAcceptDepth: Integer; // number of accept operations kept posted per listener
+    FShut_Down: Boolean;   // True once Shutdown ran (idempotency guard)
 
     /// <summary>
     /// Set TCP keep‑alive parameters on a new socket.
@@ -554,10 +637,14 @@ type
     function ProcessIoEvent: Boolean; virtual; abstract;
     function GetIoThreads: Integer; virtual;
 
+    { Joins and frees the worker threads. Called by every backend's StopLoop
+      after the stop command has been posted. }
+    procedure Stop_Io_Threads(var AThreads: TArray<TIoEventThread>);
+
     // Factory methods (must be implemented in descendants)
-    function CreateConnection(AOwner: ICrossSocket; AClientSocket: THandle;
+    function CreateConnection(AOwner: TAbstractCrossSocket; AClientSocket: THandle;
       AConnectType: TConnectType): ICrossConnection; virtual; abstract;
-    function CreateListen(AOwner: ICrossSocket; AListenSocket: THandle;
+    function CreateListen(AOwner: TAbstractCrossSocket; AListenSocket: THandle;
       AFamily, ASockType, AProtocol: Integer): ICrossListen; virtual; abstract;
 
     // Event triggers (can be overridden for logging or custom behaviour)
@@ -583,6 +670,11 @@ type
       const ACallback: TProc_ICrossListen_Boolean = nil); virtual; abstract;
     procedure Connect(const AHost: SystemString; APort: Word;
       const ACallback: TProc_ICrossConnection_Boolean = nil); virtual; abstract;
+    { Default implementation just ignores the local address; backends that can
+      bind before connecting (epoll, iocp, kqueue) override this. }
+    procedure Connect_From(const AHost: SystemString; APort: Word;
+      const ALocalHost: SystemString;
+      const ACallback: TProc_ICrossConnection_Boolean = nil); virtual;
     procedure Send(AConnection: ICrossConnection; ABuf: Pointer; ALen: Integer;
       const ACallback: TProc_ICrossConnection_Boolean = nil); virtual; abstract;
 
@@ -601,6 +693,21 @@ type
     procedure UnlockConnections;
     function LockListens: TCrossListens;
     procedure UnlockListens;
+
+    /// <summary>
+    ///   Stop the engine: close every listener and connection, wake the worker
+    ///   threads, join them, release the backend handles. Idempotent and
+    ///   terminal - after Shutdown the engine cannot be reused, create a new
+    ///   one. The destructor calls it automatically if the host forgot.
+    /// </summary>
+    procedure Shutdown;
+
+    /// <summary>
+    ///   Depth of the accept pipeline (accept operations kept posted per
+    ///   listener). Raise it for servers that face connect storms, lower it
+    ///   to save handles. Class level only: ICrossSocket stays minimal.
+    /// </summary>
+    property AcceptDepth: Integer read FAcceptDepth write FAcceptDepth;
 
     property IoThreads: Integer read GetIoThreads;
     property ConnectionsCount: Integer read GetConnectionsCount;
@@ -627,6 +734,13 @@ procedure _LogLastOsError(const ATag: SystemString);
 procedure _Log(const S: SystemString); overload;
 procedure _Log(const Fmt: SystemString; const Args: array of const); overload;
 
+{ *
+  * Number of TAbstractCrossConnection objects that are currently alive
+  * (created minus destroyed). Used by the leak lab: if this returns to 0 after
+  * Shutdown, the connection objects were really freed.
+}
+function Cross_Live_Connections: Integer;
+
 implementation
 
 {$IFDEF MSWINDOWS}
@@ -636,6 +750,12 @@ uses windows;
 {$ENDIF}
 {$ENDIF MSWINDOWS}
 
+var
+  G_Live_Conns: Int64 = 0;
+
+{$IFDEF FPC}
+function Leak_Heap_Line: string; forward;
+{$ENDIF}
 
 { *
   * GetTagByUID – extract the high two bits.
@@ -691,10 +811,10 @@ end;
 { *
   * TIoEventThread – constructor: starts suspended, sets flag.
 }
-constructor TIoEventThread.Create(ACrossSocket: ICrossSocket);
+constructor TIoEventThread.Create(ACrossSocket: TAbstractCrossSocket);
 begin
   inherited Create(True);
-  FCrossSocket := ACrossSocket;
+  FCrossSocket := ACrossSocket;   // non owning, see the class comment
   FreeOnTerminate := False;
   IO_Is_Busy := True;
   Suspended := False;
@@ -705,14 +825,58 @@ end;
 }
 procedure TIoEventThread.Execute;
 begin
-  while not Terminated do
-    begin
-      try
-        if not FCrossSocket.ProcessIoEvent then Break;
-      except
+  try
+    while not Terminated do
+      begin
+        try
+          if not FCrossSocket.ProcessIoEvent then Break;
+        except
+          // A dying engine must not take the process down with it.
+        end;
       end;
+  finally
+    IO_Is_Busy := False;
+  end;
+end;
+
+{ *
+  * Stop_Io_Threads – deterministic shutdown of the worker threads.
+  *
+  * Terminate() only raises a flag: a thread blocked inside epoll_wait /
+  * kevent / GetQueuedCompletionStatus must be woken by the backend specific
+  * stop command before the join below. Waiting with WaitFor (instead of
+  * polling IO_Is_Busy) guarantees the thread has really left ThreadProc,
+  * so no user callback can run after StopLoop returns and the thread object
+  * is safe to free.
+}
+procedure TAbstractCrossSocket.Stop_Io_Threads(var AThreads: TArray<TIoEventThread>);
+var
+  i: Integer;
+  LSelf: TThreadID;
+begin
+  if AThreads = nil then
+    Exit;
+
+  { Portable current thread id: GetCurrentThreadId() is a Windows API that
+    Delphi does not expose outside of Winapi.Windows, while FPC pulls it in
+    through the RTL. TThread.CurrentThread.ThreadID works on both. }
+  LSelf := TThread.CurrentThread.ThreadID;
+
+  for i := 0 to Length(AThreads) - 1 do
+    if (AThreads[i] <> nil) and (AThreads[i].ThreadID <> LSelf) then
+      AThreads[i].Terminate;
+
+  for i := 0 to Length(AThreads) - 1 do
+    begin
+      if AThreads[i] = nil then
+        Continue;
+      if AThreads[i].ThreadID = LSelf then
+        raise ECrossSocket.Create('Cannot call StopLoop from within an I/O thread!');
+      AThreads[i].WaitFor;
+      FreeAndNil(AThreads[i]);
     end;
-  IO_Is_Busy := False;
+
+  AThreads := nil;
 end;
 
 { *
@@ -720,7 +884,11 @@ end;
 }
 constructor TAbstractCrossSocket.Create(AIoThreads: Integer);
 begin
+  {$IFDEF LEAK_TRACE}
+  WriteLn(StdErr, '[leak] engine create ', ClassName);
+  {$ENDIF}
   FIoThreads := AIoThreads;
+  FAcceptDepth := C_Cross_Accept_Depth;
 
   FListens := TCrossListens.Create;
   FListensLock := TCritical.Create(ClassName + '.FListensLock');
@@ -734,6 +902,10 @@ end;
 }
 destructor TAbstractCrossSocket.Destroy;
 begin
+  {$IFDEF LEAK_TRACE}
+  WriteLn(StdErr, '[leak] engine destroy ', ClassName,
+    ' conns=', ConnectionsCount, ' live=', Cross_Live_Connections);
+  {$ENDIF}
   DisposeObjectAndNil(FListens);
   DisposeObjectAndNil(FListensLock);
 
@@ -753,12 +925,62 @@ begin
 end;
 
 { *
-  * BeforeDestruction – stops the I/O loop.
+  * BeforeDestruction – stops the I/O loop (Shutdown is idempotent).
 }
 procedure TAbstractCrossSocket.BeforeDestruction;
 begin
-  StopLoop;
+  { *
+    * 宿主如果已经显式 Shutdown 过（CloseAll + Shutdown + nil 的标准写法），
+    * 这里什么都不用做：再走一遍关闭只会让后端把监听/连接重开一次
+    * —— IOCP 上实测每轮多漏 C_Cross_Accept_Depth(128) 个句柄。
+    * 只有"只写 Engine := nil"这种用法才需要在这里补关闭动作，
+    * 否则 socket 会跟着对象一起被丢掉 —— 实测 200 连接每轮漏 78 个句柄。
+  }
+  if not FShut_Down then
+    begin
+      try
+        CloseAll;
+      except
+        // 析构期间吞掉异常：这里失败也不能让对象半销毁
+      end;
+      Shutdown;
+    end;
   inherited BeforeDestruction;
+end;
+
+{ *
+  * Shutdown – close everything, wake and join the workers, release handles.
+  *
+  * The flag makes it idempotent: the host may call it explicitly and the
+  * destructor will call it again later without doing the work twice.
+}
+procedure TAbstractCrossSocket.Shutdown;
+begin
+  {$IFDEF LEAK_TRACE}
+  WriteLn(StdErr, '[leak] Shutdown enter live_conns=', Cross_Live_Connections,
+    ' registered=', ConnectionsCount);
+  {$ENDIF}
+  if FShut_Down then
+    Exit;
+  FShut_Down := True;
+  StopLoop;
+  {$IFDEF LEAK_TRACE}
+  WriteLn(StdErr, '[leak] Shutdown leave live_conns=', Cross_Live_Connections,
+    ' registered=', ConnectionsCount, ' listens=', ListensCount);
+  {$IFDEF FPC}
+  WriteLn(StdErr, '[leak] ', Leak_Heap_Line);
+  {$ENDIF}
+  {$ENDIF}
+end;
+
+{ *
+  * Connect_From – default: local binding not supported by this backend.
+}
+procedure TAbstractCrossSocket.Connect_From(const AHost: SystemString;
+  APort: Word; const ALocalHost: SystemString;
+  const ACallback: TProc_ICrossConnection_Boolean);
+begin
+  Connect(AHost, APort, ACallback);
 end;
 
 { *
@@ -787,6 +1009,9 @@ begin
 
   for LConnection in LLConnectionArr do
       LConnection.Close;
+  {$IFDEF KQ_TRACE}
+  WriteLn(StdErr, '[base] CloseAllConnections closed ', Length(LLConnectionArr));
+  {$ENDIF}
 end;
 
 { *
@@ -1002,7 +1227,13 @@ begin
 
   _LockConnections;
   try
-    if not FConnections.ContainsKey(AConnection.UID) then Exit;
+    if not FConnections.ContainsKey(AConnection.UID) then
+    begin
+      {$IFDEF LEAK_TRACE}
+      WriteLn(StdErr, '[leak] disconnect miss uid=', AConnection.UID);
+      {$ENDIF}
+      Exit;
+    end;
     FConnections.Remove(AConnection.UID);
     FConnectionsCount := FConnections.Count;
   finally
@@ -1094,7 +1325,7 @@ end;
 { *
   * TCrossData – constructor: generate a new unique ID with the appropriate tag.
 }
-constructor TCrossData.Create(AOwner: ICrossSocket; ASocket: THandle);
+constructor TCrossData.Create(AOwner: TAbstractCrossSocket; ASocket: THandle);
 begin
   FUID :=
     (UInt64(GetUIDTag and $03) shl 62) or
@@ -1129,7 +1360,10 @@ end;
 
 function TCrossData.GetOwner: ICrossSocket;
 begin
-  Result := FOwner;
+  if FOwner <> nil then
+    Result := FOwner as ICrossSocket
+  else
+    Result := nil;
 end;
 
 function TCrossData.GetSocket: THandle;
@@ -1194,7 +1428,7 @@ end;
 { *
   * TAbstractCrossListen – constructor: store family/type/protocol.
 }
-constructor TAbstractCrossListen.Create(AOwner: ICrossSocket; AListenSocket: THandle;
+constructor TAbstractCrossListen.Create(AOwner: TAbstractCrossSocket; AListenSocket: THandle;
   AFamily, ASockType, AProtocol: Integer);
 begin
   inherited Create(AOwner, AListenSocket);
@@ -1216,7 +1450,8 @@ begin
   if (FSocket <> INVALID_HANDLE_VALUE__) then
     begin
       TSocketAPI.CloseSocket(FSocket);
-      FOwner.TriggerListenEnd(Self);
+      if FOwner <> nil then
+        FOwner.TriggerListenEnd(Self);
       FSocket := INVALID_HANDLE_VALUE__;
     end;
 end;
@@ -1247,15 +1482,43 @@ begin
 end;
 
 { *
-  * TAbstractCrossConnection – constructor: set connect type and status.
+  * TAbstractCrossConnection – constructor.
 }
-constructor TAbstractCrossConnection.Create(AOwner: ICrossSocket;
+constructor TAbstractCrossConnection.Create(AOwner: TAbstractCrossSocket;
   AClientSocket: THandle; AConnectType: TConnectType);
 begin
   inherited Create(AOwner, AClientSocket);
 
   FConnectType := AConnectType;
-  ConnectStatus := csUnknown;
+  FConnectStatus := Integer(csUnknown);
+  AtomInc(G_Live_Conns);
+end;
+
+{ *
+  * TAbstractCrossConnection – destructor. Only used to keep the live-object
+  * counter honest for leak measurements.
+}
+destructor TAbstractCrossConnection.Destroy;
+begin
+  AtomDec(G_Live_Conns);
+  inherited;
+end;
+
+{$IFDEF FPC}
+function Leak_Heap_Line: string;
+var
+  HS: TFPCHeapStatus;
+begin
+  HS := GetFPCHeapStatus;
+  Result := 'heap used=' + IntToStr(HS.CurrHeapUsed div 1024) +
+    ' free=' + IntToStr(HS.CurrHeapFree div 1024) +
+    ' size=' + IntToStr(HS.CurrHeapSize div 1024) + ' KB';
+end;
+{$ENDIF}
+
+function Cross_Live_Connections: Integer;
+begin
+  Result := G_Live_Conns;
 end;
 
 procedure TAbstractCrossConnection.SetConnectStatus(const Value: TConnectStatus);
@@ -1269,30 +1532,94 @@ begin
 end;
 
 { *
-  * Close – immediately close socket and trigger disconnect.
+  * Close - immediately close the socket and trigger the disconnect event.
+  *
+  * Concurrency-safe:
+  *   - LSelf keeps the object alive for the whole duration of this call.
+  *   - FLifeCycleLock serializes Close()/Disconnect() across all threads.
+  *   - Only the thread that observes a non-closed status inside the lock
+  *     performs the actual teardown.
+  *
+  * FSocket is invalidated inside the lock, before TriggerDisconnected, so
+  * no subsequent field access on Self is required after the object may
+  * have been released by the engine.
 }
 procedure TAbstractCrossConnection.Close;
+var
+  LSock: THandle;
+  LSelf: ICrossData;
+  LDoClose: Boolean;
 begin
-  if TConnectStatus(FConnectStatus) = csClosed then Exit;
-  _SetConnectStatus(csClosed);
+  // Interface reference keeps Self alive for the entire call.
+  LSelf := Self;
+  try
+    LDoClose := False;
+    LSock := THandle(INVALID_HANDLE_VALUE__);
 
-  if (FSocket <> INVALID_HANDLE_VALUE__) then
-    begin
-      TSocketAPI.CloseSocket(FSocket);
-      FOwner.TriggerDisconnected(Self);
-      FSocket := INVALID_HANDLE_VALUE__;
+    FLifeCycleLock.Lock;
+    try
+      // Only the first caller transitions to csClosed.
+      if TConnectStatus(FConnectStatus) <> csClosed then
+        begin
+          FConnectStatus := Integer(csClosed);
+          LSock := FSocket;
+          FSocket := THandle(INVALID_HANDLE_VALUE__);
+          LDoClose := True;
+        end;
+    finally
+      FLifeCycleLock.UnLock;
     end;
+
+    if LDoClose and (LSock <> INVALID_HANDLE_VALUE__) then
+      begin
+        {$IFDEF LEAK_TRACE}
+        WriteLn(StdErr, '[leak] close uid=', UID, ' fd=', LSock);
+        {$ENDIF}
+        TSocketAPI.CloseSocket(LSock);
+        // TriggerDisconnected may remove the last entry from FConnections.
+        // LSelf still holds an interface reference, so Self remains valid
+        // until this procedure exits.
+        if FOwner <> nil then
+          FOwner.TriggerDisconnected(Self);
+      end;
+  finally
+    LSelf := nil;
+  end;
 end;
 
 { *
-  * Disconnect – gracefully shutdown the socket (send FIN).
+  * Disconnect - gracefully shutdown the socket (send FIN).
+  * Uses the same lifecycle lock as Close(), so Close()/Disconnect() cannot
+  * race with each other.
 }
 procedure TAbstractCrossConnection.Disconnect;
+var
+  LSock: THandle;
+  LSelf: ICrossData;
+  LDoShutdown: Boolean;
 begin
-  if (ConnectStatus in [csDisconnected, csClosed]) then Exit;
-  _SetConnectStatus(csDisconnected);
+  LSelf := Self;
+  try
+    LDoShutdown := False;
+    LSock := THandle(INVALID_HANDLE_VALUE__);
 
-  TSocketAPI.Shutdown(FSocket, 2);
+    FLifeCycleLock.Lock;
+    try
+      if not(ConnectStatus in [csDisconnected, csClosed]) then
+        begin
+          FConnectStatus := Integer(csDisconnected);
+          LSock := FSocket;
+          LDoShutdown := True;
+        end;
+    finally
+      FLifeCycleLock.UnLock;
+    end;
+
+    if LDoShutdown and (LSock <> INVALID_HANDLE_VALUE__) then
+      TSocketAPI.Shutdown(LSock, 2);
+  finally
+    LSelf := nil;
+  end;
 end;
 
 function TAbstractCrossConnection.GetConnectStatus: TConnectStatus;
@@ -1307,7 +1634,7 @@ end;
 
 function TAbstractCrossConnection.GetIsClosed: Boolean;
 begin
-  Result := (GetConnectStatus = csClosed);
+  Result := (TConnectStatus(FConnectStatus) = csClosed);
 end;
 
 function TAbstractCrossConnection.GetPeerAddr: SystemString;
@@ -1325,9 +1652,6 @@ begin
   Result := UID_CONNECTION;
 end;
 
-{ *
-  * SendBuf – public entry point; calls DirectSend.
-}
 procedure TAbstractCrossConnection.SendBuf(ABuffer: Pointer; ACount: Integer;
   const ACallback: TProc_ICrossConnection_Boolean);
 begin
@@ -1335,7 +1659,7 @@ begin
 end;
 
 { *
-  * UpdateAddr – also fetch peer address/port via getpeername.
+  * UpdateAddr - also fetch peer address/port via getpeername.
 }
 procedure TAbstractCrossConnection.UpdateAddr;
 var
@@ -1357,7 +1681,7 @@ begin
 end;
 
 { *
-  * DirectSend – wraps the engine's Send method with a bridge callback.
+  * DirectSend - wraps the engine's Send method with a bridge callback.
   * The bridge releases itself after the callback fires.
 }
 procedure TAbstractCrossConnection.DirectSend(ABuffer: Pointer; ACount: Integer;
@@ -1387,7 +1711,8 @@ end;
 procedure TDirectSend_Bridge_.Do_CallBack(AConnection: ICrossConnection; ASuccess: Boolean);
 begin
   if ASuccess then
-    (FOwner as TAbstractCrossSocket).TriggerSent(AConnection, LBuffer, ACount);
+    if FOwner <> nil then
+      FOwner.TriggerSent(AConnection, LBuffer, ACount);
 
   if Assigned(ACallback) then
     begin
@@ -1399,5 +1724,12 @@ begin
   DisposeObject(Self);
 end;
 
+initialization
+  // Class-level lifecycle lock shared by every TAbstractCrossConnection.
+  // Must exist before any connection instance is created.
+  TAbstractCrossConnection.FLifeCycleLock := TCritical.Create('TAbstractCrossConnection.FLifeCycleLock');
+
+finalization
+  DisposeObjectAndNil(TAbstractCrossConnection.FLifeCycleLock);
+
 end.
- 

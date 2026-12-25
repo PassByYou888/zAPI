@@ -2152,4 +2152,3 @@ initialization
 RegisterC40('TEKeyValue', TC40_TEKeyValue_Service, TC40_TEKeyValue_Client);
 
 end.
- 

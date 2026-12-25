@@ -1,73 +1,117 @@
-﻿{ ******************************************************************************
-  Z.Core.ComputeThread.inc
-  ------------------------
-  Core thread‑pool and task‑dispatch subsystem.
+﻿(*
+MIT License
 
-  This file implements the heart of the framework's concurrency model:
-  a self‑scaling thread pool (TCompute workers) and a central dispatcher
-  thread that schedules asynchronous tasks (posted via TCompute.Run* methods).
+Copyright (c) 2026 by.LaoZhang qq600585
 
-  Design Overview:
-  - The dispatcher thread (TCore_Dispatch_Order_Thread) runs continuously, polling a global task queue (Core_Dispatch_Order__).
-  - Tasks are represented by TComputeDispatch records, which hold callbacks and user data.
-  - When a task is posted, it is added to the dispatch order. The dispatcher either assigns it to an idle worker thread or creates a new one.
-  - Worker threads (TCompute) execute the task, then enter a wait loop for new tasks. If they remain idle for longer than Core_Thread_Life_Time_Tick__, they terminate automatically, shrinking the pool.
-  - A global critical section (Core_Thread_Dispatch_Critical__) protects all shared structures.
-  - The system supports both blocking (with OnDone) and non‑blocking tasks, as well as soft synchronisation (user‑space) to avoid OS context switches.
-  - Parallel for loops (block/fold) are built on top of this pool, with overflow control to prevent over‑subscription.
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
 
-  This infrastructure is used throughout the Z framework for CPU‑bound and I/O‑bound parallelism, as well as for background job processing.
-  ****************************************************************************** }
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+*)
+{ *
+  * Z.Core.ComputeThread.inc
+  * ------------------------
+  * Core thread-pool and task-dispatch subsystem for the Z framework.
+  *
+  * This file implements a self-scaling thread pool (TCompute workers) and a
+  * central dispatcher thread that schedules asynchronous tasks posted via
+  * TCompute.Run* methods. It is designed for high-throughput, concurrent
+  * execution of both CPU-bound and I/O-bound work.
+  *
+  * Key concepts:
+  *   - Dispatcher thread (TCore_Dispatch_Order_Thread) continuously polls a
+  *     global task queue (Core_Dispatch_Order__). Tasks are TComputeDispatch
+  *     records holding callbacks and user data.
+  *   - When a task is posted, the dispatcher either assigns it to an idle
+  *     worker or creates a new one (up to a configurable limit).
+  *   - Workers execute the task, then wait for new tasks. If idle longer than
+  *     Core_Thread_Life_Time_Tick__, they terminate, shrinking the pool.
+  *   - A global critical section (Core_Thread_Dispatch_Critical__) protects
+  *     all shared structures.
+  *   - Soft synchronisation (user-space) is used for cross-thread calls,
+  *     avoiding OS context switches.
+  *   - Parallel for loops (block/fold) are built on top of this pool with
+  *     overflow control.
+  *
+  * This infrastructure is used throughout the Z framework for CPU-bound and
+  * I/O-bound parallelism, as well as background job processing.
+  * }
 
 type
-  { TComputeDispatchData – a pointer to a TComputeDispatch record. }
+  { * Pointer to a TComputeDispatch record. }
   PComputeDispatchData = ^TComputeDispatch;
 
-  { TCompute_Dispatch_Queue_Pool – a big list that holds pending dispatch records. }
+  { * Big list that holds pending dispatch records while waiting for idle
+    * workers. Each element is a pointer to a TComputeDispatch. }
   TCompute_Dispatch_Queue_Pool = TBigList<PComputeDispatchData>;
 
-  { TComputeDispatch – a task descriptor that contains all callbacks and
-    user data for a single unit of work. It is posted to the dispatch order
-    and later assigned to a TCompute worker thread. }
+  { * TComputeDispatch – a task descriptor containing all callbacks and user
+    * data for a single unit of work. It is posted to the dispatch order and
+    * later assigned to a TCompute worker thread.
+    *
+    * Only one of the OnRun_* fields (C, M, P, or NP variants) will be set.
+    * The OnDone_* callbacks are executed on the main thread via soft sync.
+    *
+    * @Example:
+    *   var Dispatch: TComputeDispatch;
+    *   Dispatch.Init;
+    *   Dispatch.OnRun_C := MyProcedure;   // procedure(Th: TCompute)
+    *   Dispatch.UserData := Pointer(123);
+    *   PostComputeDispatchData(Dispatch); // enqueue for execution
+    * }
   TComputeDispatch = record
-    { User‑provided callbacks – at most one of the OnRun_* fields will be set. }
     OnRun_C: TRun_Thread_C; // procedure(ThSender: TCompute)
     OnRun_M: TRun_Thread_M; // procedure(ThSender: TCompute) of object
     OnRun_P: TRun_Thread_P; // reference to procedure(ThSender: TCompute)
-    OnRun_C_NP: TRun_Thread_C_NP; // procedure() – no parameters
-    OnRun_M_NP: TRun_Thread_M_NP; // procedure() of object
-    OnRun_P_NP: TRun_Thread_P_NP; // reference to procedure()
+    OnRun_C_NP: TRun_Thread_C_NP; // procedure() – no parameters (C-style)
+    OnRun_M_NP: TRun_Thread_M_NP; // procedure() of object (M-style)
+    OnRun_P_NP: TRun_Thread_P_NP; // reference to procedure() (P-style)
 
-    { Optional completion callbacks, executed on the main thread via soft sync. }
-    OnDone_C: TRun_Thread_C;
-    OnDone_M: TRun_Thread_M;
-    OnDone_P: TRun_Thread_P;
+    OnDone_C: TRun_Thread_C; // completion callback (C-style)
+    OnDone_M: TRun_Thread_M; // completion callback (M-style)
+    OnDone_P: TRun_Thread_P; // completion callback (P-style)
 
-    { User data – arbitrary pointer and object reference. }
-    UserData: Pointer;
-    UserObject: TCore_Object;
+    UserData: Pointer; // arbitrary user pointer
+    UserObject: TCore_Object; // arbitrary user object
 
-    { Status flags – used for synchronisation with the caller.
-      IsRuning_ is set to True while the task runs, False afterwards.
-      IsExit_ is set to True when the task finishes. }
-    IsRuning_, IsExit_: PBoolean;
+    IsRuning_: PBoolean; // set to True while task runs, False after
+    IsExit_: PBoolean; // set to True when task finishes
 
-    { Internal fields used by the dispatcher. }
-    IsPicked__: PBoolean; // set to True when a worker picks this task
-    Pool_Queue_Ptr__: TCompute_Dispatch_Queue_Pool.PQueueStruct; // pointer in the queue
+    IsPicked__: PBoolean; // internal: set to True when a worker picks this task
+    Pool_Queue_Ptr__: TCompute_Dispatch_Queue_Pool.PQueueStruct; // internal: pointer in the pending queue
 
-    { Initialises the record to default (nil) values. }
-    procedure Init;
-
-    { Copies the callback and user data into a TCompute worker instance. }
-    procedure AssignTo(Th: TCompute);
+    procedure Init; // zeroes all fields
+    procedure AssignTo(Th: TCompute); // copies callbacks and data into a worker thread
   end;
 
-  { TCompute_Dispatch_Order – a thread‑safe FIFO queue of TComputeDispatch records. }
+  { * Thread-safe FIFO queue of TComputeDispatch records. }
   TCompute_Dispatch_Order = TCriticalOrderStruct<TComputeDispatch>;
 
-  { TParallelOverflow – a simple counter used to limit the number of concurrently
-    executing parallel loops, preventing oversubscription of the CPU. }
+  { * TParallelOverflow – a simple counter used to limit the number of
+    * concurrently executing parallel loops, preventing over-subscription.
+    * It uses a busy-wait loop in Acquire until the limit is not exceeded.
+    *
+    * @Example:
+    *   Parallel_Overflow__.Acquire;
+    *   try
+    *     // run parallel loop
+    *   finally
+    *     Parallel_Overflow__.Release;
+    *   end;
+    * }
   TParallelOverflow = record
   public
     ActivtedParallel: Integer; // number of active parallel loops
@@ -76,10 +120,10 @@ type
     function Busy(): Boolean; // True if the limit has been reached
   end;
 
-  { Global state for the thread pool and dispatch system. }
+  { * Global state for the thread pool and dispatch system. }
 var
-  Core_Dispatch_Order__: TCompute_Dispatch_Order; // task queue
-  Core_Dispatch_Order_Activted__, Core_Dispatch_Order_IsExit__: TAtomBool; // dispatcher status
+  Core_Dispatch_Order__: TCompute_Dispatch_Order; // task queue for new tasks
+  Core_Dispatch_Order_Activted__, Core_Dispatch_Order_IsExit__: TAtomBool; // dispatcher status flags
   Core_Thread_Pool__: TCoreCompute_Thread_Pool; // pool of worker threads
   Core_Thread_Dispatch_Critical__: TCritical; // protects shared data
   Core_Thread_Task_Runing__: TAtomInt; // number of active workers
@@ -90,7 +134,7 @@ var
   Max_Activted_Parallel__: Integer; // maximum concurrent parallel loops (0 = unlimited)
   Parallel_Overflow__: TParallelOverflow; // overflow controller
 
-  { TComputeDispatch.Init – zeroes all fields. }
+  { * TComputeDispatch.Init – zeroes all fields of the record. }
 procedure TComputeDispatch.Init;
 begin
   OnRun_C := nil;
@@ -110,7 +154,9 @@ begin
   Pool_Queue_Ptr__ := nil;
 end;
 
-{ TComputeDispatch.AssignTo – copies all callbacks and data into a worker thread. }
+{ * TComputeDispatch.AssignTo – copies all callbacks and data into a worker thread.
+  * Called by the dispatcher or a worker when the task is about to be executed.
+  * }
 procedure TComputeDispatch.AssignTo(Th: TCompute);
 begin
   Th.OnRun_C := OnRun_C;
@@ -128,8 +174,9 @@ begin
   Th.IsExit := IsExit_;
 end;
 
-{ TParallelOverflow.Acquire – blocks until the parallel limit is not exceeded,
-  then increments the counter. }
+{ * TParallelOverflow.Acquire – blocks until the parallel limit is not exceeded,
+  * then increments the counter. Uses a busy-wait loop to avoid kernel transitions.
+  * }
 procedure TParallelOverflow.Acquire;
 begin
   while Busy() do
@@ -137,51 +184,56 @@ begin
   AtomInc(ActivtedParallel);
 end;
 
-{ TParallelOverflow.Release – decrements the counter. }
+{ * TParallelOverflow.Release – decrements the counter. }
 procedure TParallelOverflow.Release;
 begin
   AtomDec(ActivtedParallel);
 end;
 
-{ TParallelOverflow.Busy – returns True if we have reached the maximum allowed
-  parallel loops. }
+{ * TParallelOverflow.Busy – returns True if we have reached the maximum allowed
+  * parallel loops.
+  * }
 function TParallelOverflow.Busy(): Boolean;
 begin
   Result := (Max_Activted_Parallel__ > 0) and (ActivtedParallel >= Max_Activted_Parallel__);
 end;
 
-{ Pick_Or_Create_Compute_Thread – creates a new worker thread and adds it to
-  the global pool. }
+{ * Pick_Or_Create_Compute_Thread – creates a new worker thread and adds it to
+  * the global pool. Called by the dispatcher when no idle worker is available.
+  * }
 function Pick_Or_Create_Compute_Thread(): TCompute;
 begin
   Result := TCompute.Create;
   Result.Thread_Pool_Queue_Data_Ptr := Core_Thread_Pool__.Add(Result);
 end;
 
-{ PostComputeDispatchData – adds a task to the dispatch order. }
+{ * PostComputeDispatchData – adds a task to the dispatch order queue.
+  * This is the entry point for submitting work to the thread pool.
+  * }
 procedure PostComputeDispatchData(var Data: TComputeDispatch);
 begin
   Core_Dispatch_Order__.Push(Data);
 end;
 
-{ Max_Thread_Supported – returns the maximum number of worker threads allowed,
-  based on Parallel_Granularity__. Used when LimitMaxComputeThread is defined. }
+{ * Max_Thread_Supported – returns the maximum number of worker threads allowed,
+  * based on Parallel_Granularity__. Used when LimitMaxComputeThread is defined.
+  * }
 function Max_Thread_Supported: Integer;
 begin
   Result := Parallel_Granularity__ * 10;
 end;
 
 { ****************************************************************************
-  TCore_Dispatch_Order_Thread – the dispatcher thread.
-
-  This thread runs a loop that picks tasks from Core_Dispatch_Order__ and
-  assigns them to idle workers or creates new ones. It also handles the case
-  where a task is posted but no idle worker exists – it places the task in a
-  separate queue (Core_Thread_Dispatch_Queue_Pool__) that waiting workers
-  check.
-
-  The loop checks Core_Dispatch_Order_Activted__ to know when to exit.
-  **************************************************************************** }
+  * TCore_Dispatch_Order_Thread – the dispatcher thread.
+  *
+  * This thread runs a loop that picks tasks from Core_Dispatch_Order__ and
+  * assigns them to idle workers or creates new ones. It also handles the case
+  * where a task is posted but no idle worker exists – it places the task in a
+  * separate queue (Core_Thread_Dispatch_Queue_Pool__) that waiting workers
+  * check.
+  *
+  * The loop checks Core_Dispatch_Order_Activted__ to know when to exit.
+  * }
 type
   TCore_Dispatch_Order_Thread = class(TCore_Thread)
   protected
@@ -194,12 +246,21 @@ type
 var
   Core_Dispatch_Order_Thread: TCore_Dispatch_Order_Thread = nil;
 
-  { TCore_Dispatch_Order_Thread.Execute – the main dispatch loop. }
+  { * TCore_Dispatch_Order_Thread.Execute – the main dispatch loop.
+    * It repeatedly processes tasks from the dispatch order, using an inner
+    * Do_Pick procedure to handle each task.
+    * }
 procedure TCore_Dispatch_Order_Thread.Execute;
-{ Do_Pick – processes a single task from the order queue.
-  It first tries to find an idle worker. If none exists, it adds the task
-  to the pending queue and waits for a worker to pick it up. If no worker
-  picks it within the idle timeout, the dispatcher creates a new worker. }
+{ * Do_Pick – processes a single task from the order queue.
+  * It first tries to find an idle worker. If none exists, it adds the task
+  * to the pending queue and waits for a worker to pick it up. If no worker
+  * picks it within the idle timeout, the dispatcher creates a new worker.
+  *
+  * The waiting logic uses a busy-check with a timeout to avoid busy-waiting
+  * indefinitely.
+  *
+  * @param Data_ : The task record to be scheduled.
+  * }
   procedure Do_Pick(var Data_: TComputeDispatch);
   var
     Tick: TTimeTick;
@@ -233,7 +294,9 @@ procedure TCore_Dispatch_Order_Thread.Execute;
                 exit;
               end
             else
+              begin
                 Core_Thread_Dispatch_Critical__.Release;
+              end;
           end;
 
         // Timeout – remove the task from the pending queue and fall back to
@@ -291,7 +354,7 @@ end;
 
 constructor TCore_Dispatch_Order_Thread.Create;
 begin
-  inherited Create(True);
+  inherited Create(True); // create suspended
   FreeOnTerminate := True;
 end;
 
@@ -301,9 +364,9 @@ begin
   inherited Destroy;
 end;
 
-{ ----------------------------------------------------------------------------
-  Public configuration functions
-  ---------------------------------------------------------------------------- }
+{ * ----------------------------------------------------------------------------
+  * Public configuration functions
+  * ---------------------------------------------------------------------------- }
 function Get_Parallel_Granularity: Integer;
 begin
   Result := Parallel_Granularity__;
@@ -319,8 +382,18 @@ begin
   Core_Thread_Life_Time_Tick__ := Tick_;
 end;
 
-{ InitCoreThreadPool – initialises the entire thread pool and dispatch system.
-  Must be called once at application startup. }
+{ * InitCoreThreadPool – initialises the entire thread pool and dispatch system.
+  * Must be called once at application startup before using any thread-pool
+  * features.
+  *
+  * @Param Thread_Num : number of threads to pre-create (currently unused, but
+  *                     kept for compatibility).
+  * @Param Parallel_Granularity_ : default number of threads used by parallel
+  *                                for loops.
+  *
+  * @Example:
+  *   InitCoreThreadPool(CpuCount * 2, CpuCount * 2);
+  * }
 procedure InitCoreThreadPool(Thread_Num, Parallel_Granularity_: Integer);
 begin
 {$IFDEF DEBUG}
@@ -334,7 +407,7 @@ begin
   Core_Thread_Task_Runing__ := TAtomInt.Create(0);
   Core_Thread_Dispatch_Queue_Pool__ := TCompute_Dispatch_Queue_Pool.Create;
   Core_Thread_Wait_Sum__ := TAtomInt.Create(0);
-  Core_Thread_Life_Time_Tick__ := 200;
+  Core_Thread_Life_Time_Tick__ := 1000;
   Parallel_Granularity__ := Parallel_Granularity_;
   Core_Thread_Dispatch_Critical__ := TCritical.Create('Core_Thread_Dispatch_Critical__');
   Max_Activted_Parallel__ := 0;
@@ -357,15 +430,15 @@ begin
 end;
 
 { ****************************************************************************
-  Open/Close Core Dispatch Thread – safe start/stop for libraries and apps.
-
-  These procedures provide a robust way to start and stop the dispatcher
-  thread, with explicit timeouts to prevent deadlocks during library unloading.
-  **************************************************************************** }
-
-{ Open_Core_Dispatch_Thread:
-  - Stops any previous dispatcher.
-  - Marks the system as active and creates a new dispatcher thread. }
+  * Open/Close Core Dispatch Thread – safe start/stop for libraries and apps.
+  *
+  * These procedures provide a robust way to start and stop the dispatcher
+  * thread, with explicit timeouts to prevent deadlocks during library unloading.
+  * }
+{ * Open_Core_Dispatch_Thread:
+  * - Stops any previous dispatcher (by calling Close first).
+  * - Marks the system as active and creates a new dispatcher thread.
+  * }
 procedure Open_Core_Dispatch_Thread();
 begin
   if Core_Dispatch_Order_Activted__.V then
@@ -378,10 +451,13 @@ begin
   Core_Dispatch_Order_Thread.Start();
 end;
 
-{ Close_Core_Dispatch_Thread:
-  - Signals the dispatcher to exit and waits up to 1 second for it.
-  - Then waits up to another second for all active worker tasks to finish, while pumping soft synchronisation calls to avoid deadlocks.
-  - If timeouts expire, it forces continuation (preferring a small leak over a process hang). }
+{ * Close_Core_Dispatch_Thread:
+  * - Signals the dispatcher to exit and waits up to 1 second for it.
+  * - Then waits up to another second for all active worker tasks to finish,
+  *   while pumping soft synchronisation calls to avoid deadlocks.
+  * - If timeouts expire, it forces continuation (preferring a small leak
+  *   over a process hang).
+  * }
 procedure Close_Core_Dispatch_Thread();
 var
   tk: TTimeTick;
@@ -390,61 +466,69 @@ begin
       exit;
   if Core_Dispatch_Order_IsExit__.V then
       exit;
-
   Core_Dispatch_Order_Activted__.V := False;
 
-  tk := GetTimeTick + 1000;
+  tk := GetTimeTick() + 1000;
   while not Core_Dispatch_Order_IsExit__.V do
     begin
       TCompute.Sleep(100);
-      if GetTimeTick > tk then
+      if GetTimeTick() > tk then
           Break;
     end;
 
-  tk := GetTimeTick + 1000;
+  tk := GetTimeTick() + 1000;
   while (TCompute.ActivtedTask() > 0) do
     begin
       Check_Soft_Thread_Synchronize(100);
-      if GetTimeTick > tk then
+      if GetTimeTick() > tk then
           Break;
     end;
+
+  // force reset Core_Dispatch_Order_IsExit__.V
+  Core_Dispatch_Order_IsExit__.V := True;
 end;
 
-{ FreeCoreThreadPool – final cleanup.
+function Core_Dispatch_Order_Activted: Boolean;
+begin
+  Result := Core_Dispatch_Order_Activted__.V and Core_Dispatch_Order_IsExit__.V;
+end;
 
-  This procedure is called during application/library finalisation.
-  It signals the dispatcher to exit, waits (with timeouts) for tasks to finish,
-  and then frees all global objects.
-
-  It is designed to be safe even if some threads refuse to exit: it will
-  release resources and return, preventing a deadlock. }
+{ * FreeCoreThreadPool – final cleanup.
+  *
+  * This procedure is called during application/library finalisation.
+  * It signals the dispatcher to exit, waits (with timeouts) for tasks to finish,
+  * and then frees all global objects.
+  *
+  * It is designed to be safe even if some threads refuse to exit: it will
+  * release resources and return, preventing a deadlock.
+  * }
 procedure FreeCoreThreadPool;
 var
   tk: TTimeTick;
 begin
 {$IFDEF DEBUG}
-  if IsConsole then
-      WriteLn('Free Compute Pool.');
+  if IsConsole then WriteLn('Free Compute Pool.');
 {$ENDIF DEBUG}
   if Core_Dispatch_Order_Activted__.V then
     begin
       Core_Dispatch_Order_Activted__.V := False;
 
-      tk := GetTimeTick + 1000;
+      tk := GetTimeTick() + 1000;
       while not Core_Dispatch_Order_IsExit__.V do
         begin
           TCompute.Sleep(100);
-          if GetTimeTick > tk then
-              Break;
+          if GetTimeTick() > tk then Break;
         end;
 
-      tk := GetTimeTick + 1000;
+      tk := GetTimeTick() + 1000;
       while (TCompute.ActivtedTask() > 0) do
         begin
           Check_Soft_Thread_Synchronize(100);
-          if GetTimeTick > tk then
-              Break;
+          if GetTimeTick() > tk then Break;
         end;
+
+      // force reset Core_Dispatch_Order_IsExit__.V
+      Core_Dispatch_Order_IsExit__.V := True;
     end;
 
   Core_Thread_Pool__.Free;
@@ -473,10 +557,19 @@ begin
 end;
 
 { ****************************************************************************
-  TCompute – the worker thread class.
-  Each TCompute thread executes a single task (the callbacks stored in its fields) and then enters a wait loop for new tasks. If it remains idle for longer than Core_Thread_Life_Time_Tick__, it terminates.
-  The thread also maintains a per‑thread MT19937 random generator (FRndInstance) to avoid contention.
-  **************************************************************************** }
+  * TCompute – the worker thread class.
+  *
+  * Each TCompute thread executes a single task (the callbacks stored in its
+  * fields) and then enters a wait loop for new tasks. If it remains idle for
+  * longer than Core_Thread_Life_Time_Tick__, it terminates.
+  *
+  * The thread also maintains a per‑thread MT19937 random generator (FRndInstance)
+  * to avoid contention.
+  *
+  * @Example:
+  *   TCompute.RunC(MyProcedure);  // non-blocking
+  *   TCompute.Sync(MyProcedure);  // blocks until executed on main thread
+  * }
 procedure TCompute.Execute;
 var
   Tick: TTimeTick;
@@ -555,8 +648,10 @@ begin
   Core_Thread_Task_Runing__.Unlock();
 end;
 
-{ Done_Sync – executed on the main thread via soft synchronisation
-  to run the OnDone callbacks. }
+{ * Done_Sync – executed on the main thread via soft synchronisation
+  * to run the OnDone callbacks. This ensures completion callbacks run
+  * in the main thread context.
+  * }
 procedure TCompute.Done_Sync;
 begin
   try
@@ -570,7 +665,9 @@ begin
   end;
 end;
 
-{ TCompute.Set_Thread_Info – sets the current thread's info string (for debugging). }
+{ * TCompute.Set_Thread_Info – sets the current thread's info string (for debugging).
+  * If the current thread is a TCompute, its FThread_Info is updated.
+  * }
 class procedure TCompute.Set_Thread_Info(Thread_Info_: string);
 var
   Th: TCore_Thread;
@@ -594,7 +691,7 @@ end;
 
 constructor TCompute.Create;
 begin
-  inherited Create(True);
+  inherited Create(True); // create suspended
   FreeOnTerminate := True;
   FSync_Tool := nil;
   Thread_Pool_Queue_Data_Ptr := nil;
@@ -622,9 +719,10 @@ begin
   inherited Destroy;
 end;
 
-{ Sync_Tool – returns a soft synchronisation tool for this thread.
-  If the thread is the main thread, returns the global main thread tool;
-  otherwise, creates a per‑thread tool on demand. }
+{ * Sync_Tool – returns a soft synchronisation tool for this thread.
+  * If the thread is the main thread, returns the global main thread tool;
+  * otherwise, creates a per‑thread tool on demand.
+  * }
 function TCompute.Sync_Tool: TSoft_Synchronize_Tool;
 begin
   if Self = Main_Thread then
@@ -687,13 +785,16 @@ begin
   Result := Max_Activted_Parallel__;
 end;
 
-{ ----------------------------------------------------------------------------
-  Synchronisation helpers – allow any thread to execute code on the main
-  thread (or on a specific TCompute thread) using either soft (user‑space)
-  or system (OS) synchronisation.
-  ---------------------------------------------------------------------------- }
+{ * ----------------------------------------------------------------------------
+  * Synchronisation helpers – allow any thread to execute code on the main
+  * thread (or on a specific TCompute thread) using either soft (user‑space)
+  * or system (OS) synchronisation.
+  * ---------------------------------------------------------------------------- }
 
 type
+  { * TSyncTmp – internal helper that wraps a callback and frees itself after
+    * execution. Used by the Sync* methods to post a procedure to the main thread.
+    * }
   TSyncTmp = class
   private
     OnRunC: TRun_Thread_C_NP;
@@ -842,10 +943,18 @@ begin
   Dest_Thread_.Sync_Tool.Synchronize_P(TCompute.CurrentThread, OnRun_);
 end;
 
-{ ----------------------------------------------------------------------------
-  Task posting – asynchronous execution.
-  Multiple overloads are provided for different callback signatures.
-  ---------------------------------------------------------------------------- }
+{ * ----------------------------------------------------------------------------
+  * Task posting – asynchronous execution.
+  * Multiple overloads are provided for different callback signatures.
+  * Each method creates a TComputeDispatch record, initialises it, and posts it
+  * to the dispatch order. The task will be executed on a worker thread.
+  *
+  * @Example:
+  *   TCompute.RunC(MyProcedure);  // MyProcedure: procedure(Th: TCompute)
+  *   TCompute.RunC_NP(MyProcNoParam); // MyProcNoParam: procedure()
+  *   TCompute.RunM(MyObj.MyMethod); // method of object
+  *   TCompute.RunP(procedure(Th) begin ... end); // anonymous
+  * ---------------------------------------------------------------------------- }
 
 class procedure TCompute.RunC(const Data: Pointer; const Obj: TObject; const OnRun, OnDone: TRun_Thread_C);
 var
@@ -902,35 +1011,6 @@ begin
   Dispatch_.OnRun_C := OnRun;
   Dispatch_.UserData := Data;
   Dispatch_.UserObject := Obj;
-  Dispatch_.IsRuning_ := IsRuning_;
-  Dispatch_.IsExit_ := IsExit_;
-  PostComputeDispatchData(Dispatch_);
-end;
-
-class procedure TCompute.RunC(const OnRun: TRun_Thread_C);
-var
-  Dispatch_: TComputeDispatch;
-begin
-  Dispatch_.Init;
-  Dispatch_.OnRun_C := OnRun;
-  Dispatch_.UserData := nil;
-  Dispatch_.UserObject := nil;
-  PostComputeDispatchData(Dispatch_);
-end;
-
-class procedure TCompute.RunC(const OnRun: TRun_Thread_C; IsRuning_, IsExit_: PBoolean);
-var
-  Dispatch_: TComputeDispatch;
-begin
-  if IsRuning_ <> nil then
-      IsRuning_^ := True;
-  if IsExit_ <> nil then
-      IsExit_^ := False;
-
-  Dispatch_.Init;
-  Dispatch_.OnRun_C := OnRun;
-  Dispatch_.UserData := nil;
-  Dispatch_.UserObject := nil;
   Dispatch_.IsRuning_ := IsRuning_;
   Dispatch_.IsExit_ := IsExit_;
   PostComputeDispatchData(Dispatch_);
@@ -1025,35 +1105,6 @@ begin
   PostComputeDispatchData(Dispatch_);
 end;
 
-class procedure TCompute.RunM(const OnRun: TRun_Thread_M);
-var
-  Dispatch_: TComputeDispatch;
-begin
-  Dispatch_.Init;
-  Dispatch_.OnRun_M := OnRun;
-  Dispatch_.UserData := nil;
-  Dispatch_.UserObject := nil;
-  PostComputeDispatchData(Dispatch_);
-end;
-
-class procedure TCompute.RunM(const OnRun: TRun_Thread_M; IsRuning_, IsExit_: PBoolean);
-var
-  Dispatch_: TComputeDispatch;
-begin
-  if IsRuning_ <> nil then
-      IsRuning_^ := True;
-  if IsExit_ <> nil then
-      IsExit_^ := False;
-
-  Dispatch_.Init;
-  Dispatch_.OnRun_M := OnRun;
-  Dispatch_.UserData := nil;
-  Dispatch_.UserObject := nil;
-  Dispatch_.IsRuning_ := IsRuning_;
-  Dispatch_.IsExit_ := IsExit_;
-  PostComputeDispatchData(Dispatch_);
-end;
-
 class procedure TCompute.RunM_NP(const OnRun: TRun_Thread_M_NP);
 var
   Dispatch_: TComputeDispatch;
@@ -1143,35 +1194,6 @@ begin
   PostComputeDispatchData(Dispatch_);
 end;
 
-class procedure TCompute.RunP(const OnRun: TRun_Thread_P);
-var
-  Dispatch_: TComputeDispatch;
-begin
-  Dispatch_.Init;
-  Dispatch_.OnRun_P := OnRun;
-  Dispatch_.UserData := nil;
-  Dispatch_.UserObject := nil;
-  PostComputeDispatchData(Dispatch_);
-end;
-
-class procedure TCompute.RunP(const OnRun: TRun_Thread_P; IsRuning_, IsExit_: PBoolean);
-var
-  Dispatch_: TComputeDispatch;
-begin
-  if IsRuning_ <> nil then
-      IsRuning_^ := True;
-  if IsExit_ <> nil then
-      IsExit_^ := False;
-
-  Dispatch_.Init;
-  Dispatch_.OnRun_P := OnRun;
-  Dispatch_.UserData := nil;
-  Dispatch_.UserObject := nil;
-  Dispatch_.IsRuning_ := IsRuning_;
-  Dispatch_.IsExit_ := IsExit_;
-  PostComputeDispatchData(Dispatch_);
-end;
-
 class procedure TCompute.RunP_NP(const OnRun: TRun_Thread_P_NP);
 var
   Dispatch_: TComputeDispatch;
@@ -1201,11 +1223,11 @@ begin
   PostComputeDispatchData(Dispatch_);
 end;
 
-{ ----------------------------------------------------------------------------
-  PostFreeObjectInThread – asynchronously frees an object on a worker thread.
-  This avoids blocking the caller and ensures the object is freed in a thread‑safe
-  context.
-  ---------------------------------------------------------------------------- }
+{ * ----------------------------------------------------------------------------
+  * PostFreeObjectInThread – asynchronously frees an object on a worker thread.
+  * This avoids blocking the caller and ensures the object is freed in a thread‑safe
+  * context.
+  * ---------------------------------------------------------------------------- }
 
 procedure Do_PostFreeObjectInThread(ThSender: TCompute);
 begin
@@ -1228,18 +1250,20 @@ begin
     end;
 end;
 
-{ ----------------------------------------------------------------------------
-  Main thread progress – pumps the main thread's TThreadPost queue.
-  ---------------------------------------------------------------------------- }
+{ * ----------------------------------------------------------------------------
+  * Main thread progress – pumps the main thread's TThreadPost queue.
+  * ---------------------------------------------------------------------------- }
 class procedure TCompute.ProgressPost();
 begin
   MainThreadProgress.Progress();
 end;
 
-{ ----------------------------------------------------------------------------
-  Posting to the main thread – these are convenience wrappers around
-  MainThreadProgress.Post* methods.
-  ---------------------------------------------------------------------------- }
+{ * ----------------------------------------------------------------------------
+  * Posting to the main thread – these are convenience wrappers around
+  * MainThreadProgress.Post* methods. They allow posting a procedure to be
+  * executed on the main thread asynchronously (non-blocking).
+  * ---------------------------------------------------------------------------- }
+
 class procedure TCompute.PostC1(OnSync: TThreadPost_C1);
 begin
   MainThreadProgress.PostC1(OnSync);
@@ -1360,10 +1384,15 @@ begin
   MainThreadProgress.PostP4(Data1, Data2, OnSync, IsRuning_, IsExit_);
 end;
 
-{ ----------------------------------------------------------------------------
-  Synchronous post – blocks the caller until the posted procedure has been
-  executed on the main thread.
-  ---------------------------------------------------------------------------- }
+{ * ----------------------------------------------------------------------------
+  * Synchronous post – blocks the caller until the posted procedure has been
+  * executed on the main thread. This is useful when you need to ensure that
+  * the main thread has processed the procedure before continuing.
+  *
+  * @Example:
+  *   TCompute.Sync_Wait_PostC1(procedure begin ShowMessage('Done'); end);
+  * ---------------------------------------------------------------------------- }
+
 class procedure TCompute.Sync_Wait_PostC1(OnSync: TThreadPost_C1);
 begin
   MainThreadProgress.Sync_Wait_PostC1(OnSync);

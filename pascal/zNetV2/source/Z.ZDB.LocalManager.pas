@@ -1,4 +1,4 @@
-﻿(*
+(*
 MIT License
 
 Copyright (c) 2026 by.LaoZhang qq600585
@@ -2365,4 +2365,3 @@ initialization
 ZDBLocalManager_SystemRootPath := umlCurrentPath();
 
 end.
- 

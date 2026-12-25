@@ -1112,43 +1112,47 @@ begin
 end;
 
 function AngleDistance(const sour, dest: TGeoFloat): TGeoFloat;
+var
+  d: TGeoFloat;
 begin
-  Result := Abs(sour - dest);
-  if Result > 180.0 then
-      Result := 360.0 - Result;
+  // Shortest unsigned difference.  The previous form subtracted first and only
+  // folded once, so any pair of angles whose raw difference exceeded 360 (easy
+  // once a caller keeps a rolled angle outside [-180,180], for example 187 vs
+  // -180) produced a NEGATIVE distance.  AngleEqual() then reported two very
+  // different headings as equal and the movement engine stopped mid turn.
+  d := dest - sour;
+  if d > 180.0 then
+      d := d - 360.0 * Int((d + 180.0) / 360.0)
+  else if d < -180.0 then
+      d := d - 360.0 * Int((d - 180.0) / 360.0);
+  Result := Abs(d);
 end;
 
 function SmoothAngle(const sour, dest, Delta: TGeoFloat): TGeoFloat;
 var
-  a1, a2: TGeoFloat;
+  d: TGeoFloat;
 begin
-  if sour <> dest then
+  // Signed shortest turn, then step at most Delta along it.  Building the two
+  // candidate angles from the sign of the source angle (the old code) made the
+  // step direction depend on which side of zero the body happened to face, not
+  // on where the target was, which is visible as a wrong way swing when a new
+  // order arrives mid walk.
+  if Delta <= 0 then
     begin
-      if sour >= 0 then
-        begin
-          a1 := sour + Delta;
-          a2 := sour - Delta;
-        end
-      else
-        begin
-          a1 := sour + -Delta;
-          a2 := sour + Delta;
-        end;
-
-      if AngleDistance(dest, a1) >= AngleDistance(dest, a2) then
-        begin
-          if AngleDistance(dest, a2) > Delta then
-              Result := a2
-          else
-              Result := dest;
-        end
-      else if AngleDistance(dest, a1) > Delta then
-          Result := a1
-      else
-          Result := dest;
-    end
+      Result := NormalizeDegAngle(dest);
+      Exit;
+    end;
+  d := dest - sour;
+  if d > 180.0 then
+      d := d - 360.0 * Int((d + 180.0) / 360.0)
+  else if d < -180.0 then
+      d := d - 360.0 * Int((d - 180.0) / 360.0);
+  if Abs(d) <= Delta then
+      Result := NormalizeDegAngle(dest)
+  else if d > 0 then
+      Result := NormalizeDegAngle(sour + Delta)
   else
-      Result := dest;
+      Result := NormalizeDegAngle(sour - Delta);
 end;
 
 function AngleEqual(const a1, a2: TGeoFloat): Boolean;
@@ -2394,4 +2398,3 @@ begin
 end;
 
 end.
- 

@@ -1076,4 +1076,3 @@ initialization
 RegisterC40('Log', TC40_Log_DB_Service, TC40_Log_DB_Client);
 
 end.
- 

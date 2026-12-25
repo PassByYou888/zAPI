@@ -32,7 +32,7 @@ SOFTWARE.
   * Architecture (Three-Layer Structure):
   *   1. TLAction (Base Action):
   *      The fundamental unit of execution. Each action has a lifecycle
-  *      (Run �� Progress �� Over/Stop) and maintains its own execution state.
+  *      (Run �� Progress �� Over/Stop) and maintains its own execution state.
   *      Custom actions are created by subclassing TLAction and overriding
   *      the Progress method.
   *
@@ -65,6 +65,16 @@ SOFTWARE.
   *
   * The framework also supports automatic timing via TCadencer when the
   * parameterless Progress() method is called.
+  *
+  * 2026-12-14 fix (see X:\Z-KB\20_L0_CORE\Z.LinearAction-fix.md):
+  *   - TLActionList.Progress now honours asPause (Pause was a no-op before:
+  *     nothing ever read asPause, so a "paused" action kept ticking).
+  *   - TLAction.Resume / TLAction.IsPaused added, otherwise Pause was a
+  *     one-way trip with no way back.
+  *   - TLAction_Linear.Run now starts the first TLActionList, and
+  *     TLAction_Linear.Over starts the next one. Before this fix the whole
+  *     chain was dead: the first list had to be Run() by hand and any list
+  *     after the first never started at all.
   ****************************************************************************** }
 unit Z.LinearAction;
 
@@ -160,6 +170,23 @@ type
       state set.
     }
     procedure Pause(); virtual;
+
+    {
+      Resumes a paused action. Clears asPause but keeps asPlaying, so the
+      next Progress call continues from where it stopped.
+
+      Added 2026-12-14: without it Pause() was a one-way trip, because nothing
+      ever removed asPause from the state set.
+    }
+    procedure Resume(); virtual;
+
+    {
+      Returns True while the action carries asPause.
+
+      Added 2026-12-14 together with Resume(); State is private, so a caller
+      had no way to tell whether Pause() had taken effect.
+    }
+    function IsPaused(): Boolean;
 
     {
       Updates the action's internal state. This method is called repeatedly
@@ -404,6 +431,17 @@ begin
       State := [asPlaying, asPause];
 end;
 
+procedure TLAction.Resume;
+begin
+  if asPause in State then
+      State := [asPlaying];
+end;
+
+function TLAction.IsPaused: Boolean;
+begin
+  Result := asPause in State;
+end;
+
 procedure TLAction.Progress(deltaTime: Double);
 begin
 
@@ -494,6 +532,11 @@ begin
 
   FLast := FSequenceList[FIndex];
 
+  { asPause 必须先判：Pause 写入的是 [asPlaying, asPause]，若不在这里拦，
+    下面的 asPlaying 分支会照常推进，暂停就永远无效。2026-12-14 修。 }
+  if asPause in FLast.State then
+      Exit;
+
   if FLast.State = [] then
     begin
       FLast.Run;
@@ -578,6 +621,10 @@ begin
     begin
       FIndex := 0;
       FLast := FLinear_List[FIndex];
+      { 2026-12-14 修：原实现只换指针不启动，列表的 FIndex 还是 -1，
+        它的 Progress 第一行就 Exit，整条链根本跑不起来。 }
+      if FLast <> nil then
+          FLast.Run;
     end
   else
     begin
@@ -597,6 +644,9 @@ begin
   if FIndex < FLinear_List.Count then
     begin
       FLast := FLinear_List[FIndex];
+      { 2026-12-14 修：交接时同样要启动下一个列表，否则它永远停在 FIndex=-1。 }
+      if FLast <> nil then
+          FLast.Run;
     end
   else
     begin
@@ -640,4 +690,3 @@ begin
 end;
 
 end.
- 

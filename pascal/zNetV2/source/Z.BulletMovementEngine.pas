@@ -24,6 +24,18 @@ SOFTWARE.
 {
   Z.BulletMovementEngine – High‑speed projectile movement engine.
 
+  2026-12-14 FIX (issue: time swallowed at every corner):
+    In TBulletMovementEngine.Progress, the case "position vector dont cross
+    endge" (roll finishes before the segment ends) advanced the host by
+    RT * MoveSpeed, consumed CurrentDeltaTime -= RT, but left FromV pointing
+    at the START of the segment.  The next loop iteration recomputed the
+    travel distance from that stale origin, so the part already travelled was
+    walked again from scratch and the consumed time produced no movement.
+    Result: Progress(0.5) on a 200-unit L path ended at (75,0) instead of
+    (100,50); dt=0.5 needed 1.5 s for a 0.667 s path.
+    Fix: set FromV := v right after Position := v in that branch.
+    Verified on Delphi 37 and FPC 3.2.2, see Z-KB 20_L0_CORE/Z.BulletMovementEngine.md.
+
   This unit provides a movement engine specialised for bullets, missiles, or
   any fast‑moving projectile that follows a path with smooth rotation.
   Unlike the standard movement engine (Z.MovementEngine), this version does
@@ -582,6 +594,10 @@ begin
                                 // position vector dont cross endge
                                 v := MovementDistance(FromV, ToV, RT * FMoveSpeed);
                                 Position := v;
+                                { 2026-12-14 fix: FromV must move with the host, otherwise the
+                                  next iteration re-walks this sub-segment from the old origin
+                                  and the time consumed by CurrentDeltaTime -= RT is lost. }
+                                FromV := v;
                                 RollAngle := toStep.Angle;
                                 CurrentDeltaTime := CurrentDeltaTime - RT;
                               end;
@@ -614,4 +630,3 @@ begin
 end;
 
 end.
- 

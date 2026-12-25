@@ -581,4 +581,3 @@ initialization
 RegisterC40('XNAT', TC40_XNAT_Service_Tool, TC40_XNAT_Client_Tool);
 
 end.
- 

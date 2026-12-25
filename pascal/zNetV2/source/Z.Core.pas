@@ -21,9 +21,6 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 *)
-{ ****************************************************************************** }
-{ * Core library                                                               * }
-{ ****************************************************************************** }
 {
   Z.Core.pas - The foundational infrastructure library for the Z-framework.
 
@@ -73,16 +70,28 @@ unit Z.Core;
 interface
 
 uses
-  { Standard RTL units used for basic functionality }
-  SysUtils, Classes, Types, Variants, SyncObjs,
+  SysUtils, Classes, Types, Variants,
   {$IFDEF FPC}
-    { FPC-specific generic list support (backported from fgl) }
     Z.FPC.GenericList, fgl,
+    {$IFDEF MSWINDOWS}
+    Windows,
+    {$ENDIF MSWINDOWS}
+    {$IFDEF POSIX}
+    BaseUnix,
+    {$ENDIF POSIX}
   {$ELSE FPC}
-    { Delphi generics collections }
     System.Generics.Collections,
+    {$IFDEF MSWINDOWS}
+    Winapi.Windows,
+    {$ENDIF MSWINDOWS}
+    {$IFDEF POSIX}
+    Posix.SysTime, Posix.Time,
+    {$ENDIF POSIX}
   {$ENDIF FPC}
-  Math;
+  SyncObjs, Math;
+
+const
+  C_Z_Core_Edition = '18.1';
 
 {$Region 'core defines + class'}
 
@@ -369,7 +378,7 @@ type
   TCritical also provides convenience methods like Inc_ and Dec_ to atomically
   read‑modify‑write a variable while holding the lock.
 }
-  TCritical = class
+  TCritical = class sealed(TCore_Object)
   private
     FName: string;
     Instance__: TSystem_Critical;
@@ -412,7 +421,7 @@ type
     function Dec_(var x: Cardinal; const v: Cardinal): Cardinal; overload;
   end;
 {$EndRegion 'Critical'}
-{$Region 'Swap'}
+{$Region 'Swap-Exchange'}
 {
   TSwap<T> – a simple utility class to exchange two variables of the same type.
 
@@ -423,7 +432,12 @@ type
   public
     class procedure Do_(var v1, v2: T_); static;
   end;
-{$EndRegion 'Swap'}
+
+  TExchange<T_> = class
+  public
+    class procedure Do_(var v1, v2: T_); static;
+  end;
+{$EndRegion 'Swap-Exchange'}
 {$Region 'IF'}
 {
   TIF<T> – a ternary operator replacement, returning one of two values
@@ -706,8 +720,8 @@ type
     FChanged: Boolean;                                             // Set to True whenever the list structure changes; invalidates index cache
     FList: Pointer;                                                // Cached index array (PQueueArrayStruct), rebuilt on demand
     procedure DoInternalFree(p: PQueueStruct);                     // Actually frees a node: calls DoFree and Dispose
-    function Get_Critical__: TCritical;                            // Returns the lock, creating it if it does not exist
   public
+    function Get_Critical__: TCritical;                            // Returns the lock, creating it if it does not exist
     property Critical__: TCritical read Get_Critical__;            // Provides external access to the internal lock
     constructor Create;                                            // Default constructor
     destructor Destroy; override;                                  // Destructor: clears all nodes and frees the lock
@@ -861,8 +875,8 @@ type
     FChanged: Boolean;                                             // Invalidation flag for index cache
     FList: Pointer;                                                // Cached index array
     procedure DoInternalFree(p: PQueueStruct);                     // Internal free of a node (calls DoFree and Dispose)
-    function Get_Critical__: TCritical;                            // Returns the lock (always non-nil)
   public
+    function Get_Critical__: TCritical;                            // Returns the lock (always non-nil)
     property Critical__: TCritical read Get_Critical__;            // Exposes the internal lock
     constructor Create;                                            // Creates the list and initializes the lock
     destructor Destroy; override;                                  // Cleans up all resources
@@ -1147,6 +1161,12 @@ type
     FOn_Get_Key: TOn_Get_Key;                                    // Custom key hash function
     FOn_Compare_Key: TOn_Compare_Key;                            // Custom key comparison
     FOn_Compare_Value: TOn_Compare_Value;                        // Custom value comparison
+    { When False, entries are not chained into FQueue_Pool, so a pair carries no
+      queue node. Lookup by key is unaffected. This exists for pools that are used
+      purely as a keyed set - the ZDB2 sequence id pool is one - because the queue
+      node is what a free has to unlink, and an unlink against a node whose owner
+      is going away is the fragile part of teardown. }
+    FTrack_Queue: Boolean;
     function Get_Critical__: TCritical;                          // Returns the lock, creating it if nil
     function Get_Value_List(const Key_: TKey_; var Key_Hash_: THash): TValue_Pair_Pool__; // Locates the bucket list for a key (creates if missing)
     procedure Free_Value_List(Key_Hash_: THash);                 // Frees an empty bucket list
@@ -1163,6 +1183,7 @@ type
     property On_Get_Key: TOn_Get_Key read FOn_Get_Key write FOn_Get_Key; // Custom key hashing
     property On_Compare_Key: TOn_Compare_Key read FOn_Compare_Key write FOn_Compare_Key; // Custom key equality
     property On_Compare_Value: TOn_Compare_Value read FOn_Compare_Value write FOn_Compare_Value; // Custom value equality
+    property Track_Queue: Boolean read FTrack_Queue write FTrack_Queue; // False = keyed set only, no queue chain
     constructor Create(const HashSize_: integer; const NULL_VALUE_: TValue_); overload; // Constructor with specified null value
     constructor Create(const HashSize_: integer); overload;      // Constructor with default null value (zeroed)
     destructor Destroy; override;                                // Cleans up all resources
@@ -1192,8 +1213,9 @@ type
     property Count: NativeInt read Num;                          // Alias for Num
     function GetSum: NativeInt;                                  // Returns total count across all buckets (linear scan – O(buckets))
     property Sum: NativeInt read GetSum;                         // Alias for GetSum
-    function Get_Value_Ptr(const Key: TKey_): PValue_; overload; // Returns pointer to value for a key; inserts default if missing
-    function Get_Value_Ptr(const Key: TKey_; const Default_: TValue_): PValue_; overload; // Returns pointer; inserts given default if missing
+    function Get_Or_Create_Value_Ptr(const Key: TKey_): PValue_; overload; // Returns pointer to value for a key; inserts default if missing
+    function Get_Or_Create_Value_Ptr(const Key: TKey_; const Default_: TValue_): PValue_; overload; // Returns pointer; inserts given default if missing
+    function Get_Value_Ptr___(const Key: TKey_): PValue_;        // Get pointer; creates with given default if missing
     function Get_Default_Value(const Key: TKey_; const Default_: TValue_): TValue_; // Returns value or default if missing (does not insert)
     procedure Set_Default_Value(const Key: TKey_; const Default_: TValue_); // Same as Add with overwrite=true
     function Repeat_(): TRepeat___; overload;                    // Forward iterator over all entries
@@ -1203,15 +1225,79 @@ type
     procedure For_C(OnFor: TBig_Hash_Pool_For_C); overload;      // Iterate with C-style callback (abortable)
     procedure For_M(OnFor: TBig_Hash_Pool_For_M); overload;      // Iterate with M-style callback
     procedure For_P(OnFor: TBig_Hash_Pool_For_P); overload;      // Iterate with P-style callback
-    // These two methods are intentionally NOT overloaded with the same name,
-    // because FPC's overload resolution rules differ from Delphi's and can
-    // cause ambiguous calls when both parameters are pointers (which they are
-    // here: PPair_Pool_Value__ and TPool_Queue_Ptr___ are both pointer types).
-    // Using distinct names ensures correct compilation under both compilers
-    // without relying on overload selection heuristics that may vary.
-    procedure Push_To_Recycle_Pool(p: PPair_Pool_Value__);       // Moves an entry to the recycle pool of its bucket list
-    procedure Push_To_Recycle_Pool2(p: TPool_Queue_Ptr___);      // Moves an entry to recycle pool by its queue node pointer
-    procedure Free_Recycle_Pool;                                 // Frees all recycled entries and removes empty buckets
+    {******************************************************************************
+      Recycle Pool Management for Hash Map Entries
+      --------------------------------------------
+      These methods manage the deferred destruction of hash map entries.
+      When an entry is removed from the hash table, its node is not freed
+      immediately; instead, it is pushed into a per-bucket recycle pool
+      (FRecycle_Pool__). This reduces memory allocation overhead during
+      high‑frequency add/delete operations.
+      IMPORTANT - Why two separate methods instead of overloaded versions?
+      -------------------------------------------------------------------
+      Both parameters are pointer types: PPair_Pool_Value__ (pointer to the
+      pair record stored in the bucket's linked list) and TPool_Queue_Ptr___
+      (pointer to the node in the global queue pool). In FPC, overload
+      resolution for pointer types is ambiguous when both arguments are
+      pointers, because the compiler may not distinguish them based on
+      type alone (they are both just Pointer at the low level). Delphi's
+      overload rules are stricter and can handle this, but FPC's are more
+      permissive, often resulting in "ambiguous overload" errors or
+      silently selecting the wrong method.
+      By giving them distinct names, we guarantee correct compilation
+      under both compilers without relying on fragile overload heuristics.
+      This is a deliberate design decision – not a limitation, but a
+      defensive measure.
+    ******************************************************************************}
+    {**
+      Moves an entry to the recycle pool by its bucket-list node pointer.
+      @param p  Pointer to the pair record (PPair_Pool_Value__) that was
+                obtained from the bucket's linked list (e.g., via iteration
+                over the hash bucket). This pointer references the actual
+                key-value pair stored in the hash map.
+      @note The entry will not be destroyed immediately; it will be kept
+            in the recycle pool until Free_Recycle_Pool is called, at which
+            point its memory is released (or reused for future insertions).
+            This method is typically called when you have a direct reference
+            to an entry from the bucket list (e.g., during a custom scan).
+      @warning The pointer must belong to the current hash table instance.
+               Passing a pointer from a different instance or an invalid
+               pointer will cause undefined behavior (memory corruption /
+               access violation).
+    }
+    procedure Push_To_Recycle_Pool(p: PPair_Pool_Value__);
+    {**
+      Moves an entry to the recycle pool by its global queue node pointer.
+      @param p  Pointer to the node (TPool_Queue_Ptr___) that holds the
+                same entry in the global iteration queue (FQueue_Pool).
+                This pointer is typically obtained when iterating over the
+                entire hash map using Repeat_(), For_C(), etc., where the
+                iterator yields queue nodes.
+      @note This method is functionally equivalent to the first one, but
+            it accepts the queue node pointer rather than the bucket node
+            pointer. Internally, it extracts the actual entry pointer from
+            the queue node and enqueues it for recycling. It is used when
+            you want to remove the current entry during iteration without
+            breaking the iterator's integrity.
+      @see Push_To_Recycle_Pool
+      @warning Same warning applies: the pointer must be valid and belong
+               to this hash table instance.
+    }
+    procedure Push_To_Recycle_Pool2(p: TPool_Queue_Ptr___);
+    {**
+      Frees all entries currently in the recycle pool and removes empty
+      bucket lists.
+      @note After this call, all recycled entries are destroyed (their
+            DoFree handler is invoked), and any bucket list that becomes
+            empty is freed to reduce memory footprint. This operation
+            is typically called periodically or during hash table cleanup.
+      @warning This method does NOT lock the hash table; the caller is
+               responsible for ensuring that no concurrent operations are
+               modifying the table while this method runs. For thread‑safe
+               usage, call it while holding the hash table's lock.
+    }
+    procedure Free_Recycle_Pool;
+
     procedure Sort_Key_C(OnSort: TOn_Sort_Key_C);                // Sorts the global queue by key (C comparator)
     procedure Sort_Key_M(OnSort: TOn_Sort_Key_M);                // Sorts by key (M comparator)
     procedure Sort_Key_P(OnSort: TOn_Sort_Key_P);                // Sorts by key (P comparator)
@@ -1276,6 +1362,7 @@ type
     FOn_Get_Key: TOn_Get_Key;                                    // Custom hash
     FOn_Compare_Key: TOn_Compare_Key;                            // Custom key compare
     FOn_Compare_Value: TOn_Compare_Value;                        // Custom value compare
+    FTrack_Queue: Boolean;                                       // False = keyed set only, no queue chain
     function Get_Value_List(const Key_: TKey_; var Key_Hash_: THash): TValue_Pair_Pool__; // Get bucket list, create if missing
     procedure Free_Value_List(Key_Hash_: THash);                 // Destroy empty bucket
     procedure Get_Key_Data_Ptr(const Key_P: PKey_; var p: PByte; var Size: NativeInt); // Raw key bytes
@@ -1291,6 +1378,7 @@ type
     property On_Get_Key: TOn_Get_Key read FOn_Get_Key write FOn_Get_Key;
     property On_Compare_Key: TOn_Compare_Key read FOn_Compare_Key write FOn_Compare_Key;
     property On_Compare_Value: TOn_Compare_Value read FOn_Compare_Value write FOn_Compare_Value;
+    property Track_Queue: Boolean read FTrack_Queue write FTrack_Queue; // False = keyed set only
     constructor Create(const HashSize_: integer; const NULL_VALUE_: TValue_); overload; // Create with custom null value
     constructor Create(const HashSize_: integer); overload;      // Create with zeroed null value
     destructor Destroy; override;                                // Cleanup
@@ -1320,8 +1408,9 @@ type
     property Count: NativeInt read Num;
     function GetSum: NativeInt;                                  // Total across all buckets (O(buckets))
     property Sum: NativeInt read GetSum;
-    function Get_Value_Ptr(const Key: TKey_): PValue_; overload; // Get pointer to value; creates with NULL_VALUE if missing
-    function Get_Value_Ptr(const Key: TKey_; const Default_: TValue_): PValue_; overload; // Get pointer; creates with given default if missing
+    function Get_Or_Create_Value_Ptr(const Key: TKey_): PValue_; overload; // Get pointer to value; creates with NULL_VALUE if missing
+    function Get_Or_Create_Value_Ptr(const Key: TKey_; const Default_: TValue_): PValue_; overload; // Get pointer; creates with given default if missing
+    function Get_Value_Ptr___(const Key: TKey_): PValue_;        // Get pointer; creates with given default if missing
     function Get_Default_Value(const Key: TKey_; const Default_: TValue_): TValue_; // Get value or default (no insertion)
     procedure Set_Default_Value(const Key: TKey_; const Default_: TValue_); // Same as Add with overwrite
     function Repeat_(): TRepeat___; overload;                    // Forward iterator over all entries
@@ -1331,10 +1420,80 @@ type
     procedure For_C(OnFor: TBig_Hash_Pool_For_C); overload;      // Iterate with C callback
     procedure For_M(OnFor: TBig_Hash_Pool_For_M); overload;      // Iterate with M callback
     procedure For_P(OnFor: TBig_Hash_Pool_For_P); overload;      // Iterate with P callback
-    // Same naming strategy as parent to avoid FPC overload ambiguity on pointer types
-    procedure Push_To_Recycle_Pool(p: PPair_Pool_Value__);       // Push entry to its bucket's recycle pool
-    procedure Push_To_Recycle_Pool2(p: TPool_Queue_Ptr___);      // Push entry using global queue node pointer
-    procedure Free_Recycle_Pool;                                 // Free all recycled entries and empty buckets
+
+    {******************************************************************************
+      Recycle Pool Management for Hash Map Entries
+      --------------------------------------------
+      These methods manage the deferred destruction of hash map entries.
+      When an entry is removed from the hash table, its node is not freed
+      immediately; instead, it is pushed into a per-bucket recycle pool
+      (FRecycle_Pool__). This reduces memory allocation overhead during
+      high‑frequency add/delete operations.
+      IMPORTANT - Why two separate methods instead of overloaded versions?
+      -------------------------------------------------------------------
+      Both parameters are pointer types: PPair_Pool_Value__ (pointer to the
+      pair record stored in the bucket's linked list) and TPool_Queue_Ptr___
+      (pointer to the node in the global queue pool). In FPC, overload
+      resolution for pointer types is ambiguous when both arguments are
+      pointers, because the compiler may not distinguish them based on
+      type alone (they are both just Pointer at the low level). Delphi's
+      overload rules are stricter and can handle this, but FPC's are more
+      permissive, often resulting in "ambiguous overload" errors or
+      silently selecting the wrong method.
+      By giving them distinct names, we guarantee correct compilation
+      under both compilers without relying on fragile overload heuristics.
+      This is a deliberate design decision – not a limitation, but a
+      defensive measure.
+    ******************************************************************************}
+    {**
+      Moves an entry to the recycle pool by its bucket-list node pointer.
+      @param p  Pointer to the pair record (PPair_Pool_Value__) that was
+                obtained from the bucket's linked list (e.g., via iteration
+                over the hash bucket). This pointer references the actual
+                key-value pair stored in the hash map.
+      @note The entry will not be destroyed immediately; it will be kept
+            in the recycle pool until Free_Recycle_Pool is called, at which
+            point its memory is released (or reused for future insertions).
+            This method is typically called when you have a direct reference
+            to an entry from the bucket list (e.g., during a custom scan).
+      @warning The pointer must belong to the current hash table instance.
+               Passing a pointer from a different instance or an invalid
+               pointer will cause undefined behavior (memory corruption /
+               access violation).
+    }
+    procedure Push_To_Recycle_Pool(p: PPair_Pool_Value__);
+    {**
+      Moves an entry to the recycle pool by its global queue node pointer.
+      @param p  Pointer to the node (TPool_Queue_Ptr___) that holds the
+                same entry in the global iteration queue (FQueue_Pool).
+                This pointer is typically obtained when iterating over the
+                entire hash map using Repeat_(), For_C(), etc., where the
+                iterator yields queue nodes.
+      @note This method is functionally equivalent to the first one, but
+            it accepts the queue node pointer rather than the bucket node
+            pointer. Internally, it extracts the actual entry pointer from
+            the queue node and enqueues it for recycling. It is used when
+            you want to remove the current entry during iteration without
+            breaking the iterator's integrity.
+      @see Push_To_Recycle_Pool
+      @warning Same warning applies: the pointer must be valid and belong
+               to this hash table instance.
+    }
+    procedure Push_To_Recycle_Pool2(p: TPool_Queue_Ptr___);
+    {**
+      Frees all entries currently in the recycle pool and removes empty
+      bucket lists.
+      @note After this call, all recycled entries are destroyed (their
+            DoFree handler is invoked), and any bucket list that becomes
+            empty is freed to reduce memory footprint. This operation
+            is typically called periodically or during hash table cleanup.
+      @warning This method does NOT lock the hash table; the caller is
+               responsible for ensuring that no concurrent operations are
+               modifying the table while this method runs. For thread‑safe
+               usage, call it while holding the hash table's lock.
+    }
+    procedure Free_Recycle_Pool;
+
     procedure Sort_Key_C(OnSort: TOn_Sort_Key_C);                // Sort global queue by key (C)
     procedure Sort_Key_M(OnSort: TOn_Sort_Key_M);                // Sort by key (M)
     procedure Sort_Key_P(OnSort: TOn_Sort_Key_P);                // Sort by key (P)
@@ -1478,7 +1637,7 @@ type
     FCritical: TCritical;
     FThreadID: TThreadID;
     FSyncPool: TThread_Post_Data_Order_Struct__;
-    FProgressing: TAtomBool;
+    FProgressing: TAtomInteger;
     FOneStep: Boolean;
     FResetRandomSeed: Boolean;
     procedure FreeThreadProgressPostData(p: TThread_Post_Data_Order_Struct__.PT_);
@@ -1657,8 +1816,6 @@ type
     class procedure RunC(const Data: Pointer; const Obj: TCore_Object; const OnRun, OnDone: TRun_Thread_C; IsRuning_, IsExit_: PBoolean); overload;
     class procedure RunC(const Data: Pointer; const Obj: TCore_Object; const OnRun: TRun_Thread_C); overload;
     class procedure RunC(const Data: Pointer; const Obj: TCore_Object; const OnRun: TRun_Thread_C; IsRuning_, IsExit_: PBoolean); overload;
-    class procedure RunC(const OnRun: TRun_Thread_C); overload;
-    class procedure RunC(const OnRun: TRun_Thread_C; IsRuning_, IsExit_: PBoolean); overload;
     class procedure RunC_NP(const OnRun: TRun_Thread_C_NP); overload;
     class procedure RunC_NP(const OnRun: TRun_Thread_C_NP; IsRuning_, IsExit_: PBoolean); overload;
 
@@ -1666,8 +1823,6 @@ type
     class procedure RunM(const Data: Pointer; const Obj: TCore_Object; const OnRun, OnDone: TRun_Thread_M; IsRuning_, IsExit_: PBoolean); overload;
     class procedure RunM(const Data: Pointer; const Obj: TCore_Object; const OnRun: TRun_Thread_M); overload;
     class procedure RunM(const Data: Pointer; const Obj: TCore_Object; const OnRun: TRun_Thread_M; IsRuning_, IsExit_: PBoolean); overload;
-    class procedure RunM(const OnRun: TRun_Thread_M); overload;
-    class procedure RunM(const OnRun: TRun_Thread_M; IsRuning_, IsExit_: PBoolean); overload;
     class procedure RunM_NP(const OnRun: TRun_Thread_M_NP); overload;
     class procedure RunM_NP(const OnRun: TRun_Thread_M_NP; IsRuning_, IsExit_: PBoolean); overload;
 
@@ -1675,8 +1830,6 @@ type
     class procedure RunP(const Data: Pointer; const Obj: TCore_Object; const OnRun, OnDone: TRun_Thread_P; IsRuning_, IsExit_: PBoolean); overload;
     class procedure RunP(const Data: Pointer; const Obj: TCore_Object; const OnRun: TRun_Thread_P); overload;
     class procedure RunP(const Data: Pointer; const Obj: TCore_Object; const OnRun: TRun_Thread_P; IsRuning_, IsExit_: PBoolean); overload;
-    class procedure RunP(const OnRun: TRun_Thread_P); overload;
-    class procedure RunP(const OnRun: TRun_Thread_P; IsRuning_, IsExit_: PBoolean); overload;
     class procedure RunP_NP(const OnRun: TRun_Thread_P_NP); overload;
     class procedure RunP_NP(const OnRun: TRun_Thread_P_NP; IsRuning_, IsExit_: PBoolean); overload;
 
@@ -2133,6 +2286,7 @@ procedure Close_Core_Dispatch_Thread();
   restart the dispatcher if it was previously stopped.
   **************************************************************}
 procedure Open_Core_Dispatch_Thread();
+function Core_Dispatch_Order_Activted: Boolean; // check Open_Core_Dispatch_Thread
 
 // NoP = No Operation. It's the empty function, whose purpose is only for the
 // debugging, or for the piece of code where intentionaly nothing is planned to be.
@@ -2287,10 +2441,11 @@ function AtomDec(var x: Cardinal; const v: Cardinal): Cardinal; {$IFDEF INLINE_A
 
 // --- Fast memory operations ---
 procedure FillPtrByte(const dest: Pointer; Size: NativeUInt; const Value: Byte); {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} // fill memory with 8-bit value (byte)
-procedure FillPtr(const dest: Pointer; Size: NativeUInt; const Value: Byte); {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM}    // alias to FillPtrByte
-procedure FillByte(const dest: Pointer; Size: NativeUInt; const Value: Byte); {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM}  // alias to FillPtrByte
-function CompareMemory(const p1, p2: Pointer; Size: NativeUInt): Boolean; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM}     // returns True if two memory blocks are identical
-procedure CopyPtr(const sour, dest: Pointer; Size: NativeUInt); {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM}             // copies memory (handles overlapping)
+procedure FillPtr(const dest: Pointer; Size: NativeUInt; const Value: Byte); {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM}     // alias to FillPtrByte
+procedure FillByte(const dest: Pointer; Size: NativeUInt; const Value: Byte); {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM}    // alias to FillPtrByte
+function CompareMemory(const p1, p2: Pointer; Size: NativeUInt): Boolean; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM}        // returns True if two memory blocks are identical
+function CompareMemoryIs0(const p: Pointer; Size: NativeUInt): Boolean; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM}          // returns True if memory is empty
+procedure CopyPtr(const sour, dest: Pointer; Size: NativeUInt); {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM}                  // copies memory (handles overlapping)
 
 // --- Exception helpers ---
 procedure RaiseInfo(const n: string); overload; // raises an exception with the given message
@@ -2303,6 +2458,7 @@ function IsMobile: Boolean; // True if running on iOS or Android
 function GetTimeTick(): TTimeTick; // returns a monotonically increasing 64‑bit millisecond tick (never wraps)
 function GetTimeTickCount(): TTimeTick; // alias for GetTimeTick
 function GetCrashTimeTick(): TTimeTick; // returns MaxUInt64 - GetTimeTick (useful for crash dumps)
+function GetTimeTickDiff(t1, t2: TTimeTick): TTimeTick;
 
 // --- Floating‑point comparison with tolerance ---
 function SameF(const A, B: Double; Epsilon: Double = 0): Boolean; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload; // compares two Doubles within Epsilon (auto if 0)
@@ -2417,7 +2573,16 @@ var
   On_Raise_Info: TOn_Raise_Info;
   Inc_Instance_Num: TOn_Instance_Info;
   Dec_Instance_Num: TOn_Instance_Info;
-
+  // Invoked by RaiseInfo just before the exception is raised.
+  // Arguments:
+  //   Msg            - the raw message passed to RaiseInfo
+  //   Caller_Address - return address of RaiseInfo, i.e. the address
+  //                    right after the call site in user code
+  //
+  // Assign this from a unit that wants to report every RaiseInfo
+  // invocation (including its source location) without interfering
+  // with the raise itself. Set to nil to disable.
+  On_Raise_Info_Detail: procedure(const Msg: string; Caller_Address: Pointer) = nil;
   // boot thread
   Boot_Thread: TCore_Thread; // boot-thread
   Boot_Thread_ID: TThreadID; // boot-thread-id
@@ -2427,7 +2592,6 @@ var
   Main_Thread_ID: TThreadID; // core main-thread-id
   Main_Thread_Soft_Synchronize: Boolean; // core soft thread synchronize simulator
   Main_Thread_Sync_Tool: TSoft_Synchronize_Tool; // core synchronize tool for main-thread
-
   // Check Synchronize for main-thread
   Enabled_Check_Thread_Synchronize_System: Boolean;
   Main_Thread_Synchronize_Running: Boolean;
@@ -2522,29 +2686,27 @@ const
 
 implementation
 
-{$I Z.Core.CPS.inc}
-{$I Z.Core.Intermediate.inc}
-{$I Z.Core.Critical.inc}
-{$I Z.Core.Atomic.inc}
-{$I Z.Core.MT19937.inc}
-{$I Z.Core.Timer.inc}
-{$I Z.Core.API.inc}
-{$I Z.Core.Endian.inc}
-{$I Z.Core.SoftSynchronize.inc}
-{$I Z.Core.ThreadPost.inc}
-{$I Z.Core.ComputeThread.inc}
-
+{$I Z.Core.CPS.inc}                         // Calls-per-second profiling tool for performance measurement
+{$I Z.Core.Intermediate.inc}                // Base classes with optional instance tracking for debugging
+{$I Z.Core.Critical.inc}                    // Critical section wrapper with object pooling and atomic helpers
+{$I Z.Core.Atomic.inc}                      // Atomic increment/decrement operations and lock pool
+{$I Z.Core.MT19937.inc}                     // Mersenne Twister (MT19937) random number generator core
+{$I Z.Core.Timer.inc}                       // Timer subscription and management infrastructure
+{$I Z.Core.API.inc}                         // Core API utilities: memory ops, disposal, time, hashing, etc.
+{$I Z.Core.Endian.inc}                      // Endianness conversion and bitwise rotation functions
+{$I Z.Core.SoftSynchronize.inc}             // User-space thread synchronisation (soft sync) tools
+{$I Z.Core.ThreadPost.inc}                  // Thread message posting and progress handling
+{$I Z.Core.ComputeThread.inc}               // Compute thread pool, task dispatch, and worker threads
 {$IFDEF FPC}
-  {$I Z.Core.FPCParallelFor.inc}
+  {$I Z.Core.FPCParallelFor.inc}            // Parallel for implementation for Free Pascal (block/fold)
 {$ELSE FPC}
-  {$I Z.Core.DelphiParallelFor.inc}
+  {$I Z.Core.DelphiParallelFor.inc}         // Parallel for implementation for Delphi (block/fold)
 {$ENDIF FPC}
-
-{$I Z.Core.AtomVar.inc}
-{$I Z.Core.OrderData.inc}
-{$I Z.Core.BigList.inc}
-{$I Z.Core.Hash_Pair.inc}
-{$I Z.Core.Hash_Tool.inc}
+{$I Z.Core.AtomVar.inc}                     // Atomic variable wrapper (TAtomVar) for thread-safe access
+{$I Z.Core.OrderData.inc}                   // FIFO queue structures (TOrderStruct and variants)
+{$I Z.Core.BigList.inc}                     // High-performance doubly linked list with recycle pool and indexing
+{$I Z.Core.Hash_Pair.inc}                   // Pair record definitions and tool classes (TPair*)
+{$I Z.Core.Hash_Tool.inc}                   // Generic hash map implementation (big hash pair pools)
 
 
 {$Region 'Base_Define_Imp'}
@@ -2728,54 +2890,54 @@ end;
 
 function Get_Compiler_Version: string;
 begin
-  Result :=
-  {$IFDEF FPC} 'FPC'
-    {$IFDEF VER2_6_4} + ' 2.6.4'{$ENDIF}
-    {$IFDEF VER3_0_0} + ' 3.0.0'{$ENDIF}
-    {$IFDEF VER3_0_1} + ' 3.0.1'{$ENDIF}
-    {$IFDEF VER3_0_2} + ' 3.0.2'{$ENDIF}
-    {$IFDEF VER3_1_1} + ' 3.1.1'{$ENDIF}
-    {$IFDEF VER3_2} + ' 3.2' {$ENDIF}
-    {$IFDEF VER3_3_1} + ' 3.3.1'{$ENDIF}
-  {$ELSE FPC}
-    {$IFDEF CONDITIONALEXPRESSIONS}  // Delphi 6 or newer
-      {$IF defined(KYLIX3)}'Kylix 3'
-      {$ELSEIF defined(VER140)}'Delphi 6'
-      {$ELSEIF defined(VER150)}'Delphi 7'
-      {$ELSEIF defined(VER160)}'Delphi 8'
-      {$ELSEIF defined(VER170)}'Delphi 2005'
-      {$ELSEIF defined(VER185)}'Delphi 2007'
-      {$ELSEIF defined(VER180)}'Delphi 2006'
-      {$ELSEIF defined(VER200)}'Delphi 2009'
-      {$ELSEIF defined(VER210)}'Delphi 2010'
-      {$ELSEIF defined(VER220)}'Delphi XE'
-      {$ELSEIF defined(VER230)}'Delphi XE2'
-      {$ELSEIF defined(VER240)}'Delphi XE3'
-      {$ELSEIF defined(VER250)}'Delphi XE4'
-      {$ELSEIF defined(VER260)}'Delphi XE5'
-      {$ELSEIF defined(VER265)}'AppMethod 1'
-      {$ELSEIF defined(VER270)}'Delphi XE6'
-      {$ELSEIF defined(VER280)}'Delphi XE7'
-      {$ELSEIF defined(VER290)}'Delphi XE8'
-      {$ELSEIF defined(VER300)}'Delphi 10 Seattle'
-      {$ELSEIF defined(VER310)}'Delphi 10.1 Berlin'
-      {$ELSEIF defined(VER320)}'Delphi 10.2 Tokyo'
-      {$ELSEIF defined(VER330)}'Delphi 10.3 Rio'
-      {$ELSEIF defined(VER340)}'Delphi 10.4'
-      {$ELSEIF defined(VER350)}'Delphi 11'
-      {$ELSEIF defined(VER360)}'Delphi 11.x or 12 last...'
-      {$ELSEIF defined(VER370)}'Delphi 12 or 13 last...'
-      {$ELSEIF defined(VER380)}'Delphi 12 last...'
-      {$ELSEIF defined(VER390)}'Delphi 13 last...'
-      {$ELSEIF defined(VER400)}'Delphi 14 last...'
-      {$ELSE}'Unknow Delphi Compiler'
+  {$IFDEF FPC}
+    Result := 'FPC ' + IntToStr(FPC_VERSION) + '.' + IntToStr(FPC_RELEASE) + '.' + IntToStr(FPC_PATCH);
+  {$ELSE}
+    {$IFDEF CONDITIONALEXPRESSIONS}
+      {$IF defined(KYLIX3)} Result := 'Kylix 3';
+      {$ELSEIF defined(VER140)} Result := 'Delphi 6';
+      {$ELSEIF defined(VER150)} Result := 'Delphi 7';
+      {$ELSEIF defined(VER160)} Result := 'Delphi 8';
+      {$ELSEIF defined(VER170)} Result := 'Delphi 2005';
+      {$ELSEIF defined(VER180)} Result := 'Delphi 2006';
+      {$ELSEIF defined(VER185)} Result := 'Delphi 2007';
+      {$ELSEIF defined(VER200)} Result := 'Delphi 2009';
+      {$ELSEIF defined(VER210)} Result := 'Delphi 2010';
+      {$ELSEIF defined(VER220)} Result := 'Delphi XE';
+      {$ELSEIF defined(VER230)} Result := 'Delphi XE2';
+      {$ELSEIF defined(VER240)} Result := 'Delphi XE3';
+      {$ELSEIF defined(VER250)} Result := 'Delphi XE4';
+      {$ELSEIF defined(VER260)} Result := 'Delphi XE5';
+      {$ELSEIF defined(VER265)} Result := 'AppMethod 1';
+      {$ELSEIF defined(VER270)} Result := 'Delphi XE6';
+      {$ELSEIF defined(VER280)} Result := 'Delphi XE7';
+      {$ELSEIF defined(VER290)} Result := 'Delphi XE8';
+      {$ELSEIF defined(VER300)} Result := 'Delphi 10 Seattle';
+      {$ELSEIF defined(VER310)} Result := 'Delphi 10.1 Berlin';
+      {$ELSEIF defined(VER320)} Result := 'Delphi 10.2 Tokyo';
+      {$ELSEIF defined(VER330)} Result := 'Delphi 10.3 Rio';
+      {$ELSEIF defined(VER340)} Result := 'Delphi 10.4';
+      {$ELSEIF defined(VER350)} Result := 'Delphi 11';
+      {$ELSEIF defined(VER360)} Result := 'Delphi 11.x or 12 last...';
+      {$ELSEIF defined(VER370)} Result := 'Delphi 12 or 13 last...';
+      {$ELSEIF defined(VER380)} Result := 'Delphi 12 last...';
+      {$ELSEIF defined(VER390)} Result := 'Delphi 13 last...';
+      {$ELSEIF defined(VER400)} Result := 'Delphi 14 last...';
+      {$ELSE} Result := 'Unknown Delphi Compiler';
       {$IFEND}
-    {$ENDIF CONDITIONALEXPRESSIONS}
-  {$ENDIF FPC}
-  {$IFDEF CPU64} + ' 64 bit' {$ELSE CPU64} + ' 32 bit' {$ENDIF CPU64};
+    {$ELSE}
+      Result := 'Delphi (pre-6)';
+    {$ENDIF}
+  {$ENDIF}
+  {$IFDEF CPU64}
+    Result := Result + ' 64 bit';
+  {$ELSE}
+    Result := Result + ' 32 bit';
+  {$ENDIF}
 end;
 
 initialization
+  {$IFDEF DEBUG} if IsConsole then Writeln('Compiler: ' + Get_Compiler_Version()); {$ENDIF DEBUG}
   // float exception
   SetExceptionMask([exInvalidOp, exDenormalized, exZeroDivide, exOverflow, exUnderflow, exPrecision]);
   // raise event
@@ -2806,8 +2968,7 @@ initialization
   // MM hook
   GlobalMemoryHook := TAtomBool.Create(True);
   // timetick
-  Core_RunTime_Tick := C_Tick_Day * 3;
-  Core_Step_Tick := TCore_Thread.GetTickCount();
+  Init_Time_Tick();
   // global cirtical
   Init_Critical_System();
   // random
@@ -2829,8 +2990,8 @@ finalization
   On_Raise_Info := nil;
   OnCheckThreadSynchronize := nil;
   Check_Soft_Thread_Synchronize(0);
-  Free_Core_Timer();
   FreeCoreThreadPool;
+  Free_Core_Timer();
   MainThreadProgress.Free;
   FreeMT19937Rand();
   Free_Critical_System;
@@ -2842,6 +3003,3 @@ finalization
   DisposeObjectAndNil(Boot_Thread_Sync_Tool);
   Free_System_Critical_Recycle_Pool();
 end.
-
-
- 

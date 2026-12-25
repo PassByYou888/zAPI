@@ -118,6 +118,27 @@ type
     function Diff(const Primary_, Second_: T_): Single; virtual; abstract;
 
     {
+      Acceptance hook evaluated before the O(N) bidirectional uniqueness pass.
+
+      The default implementation reproduces the historical rule
+      (Min_D < reject), so existing subclasses keep their exact behaviour.
+      Subclasses may override it to apply a ratio test such as Lowe's ratio,
+      using the best and the second-best distances that Compute_Matched
+      already collects in a single scan.  Filtering here is cheaper than
+      post-filtering because a rejected candidate never pays for the
+      uniqueness scan.
+
+      @param Primary_    Candidate element taken from Primary_Pool.
+      @param Second_     Best element found in Second_Pool for this Primary_.
+      @param Min_D       Distance to Second_.
+      @param Next_Min_D  Distance to the second-best element; equals a large
+                         sentinel when Second_Pool holds a single element.
+      @return True when the pair may proceed to the uniqueness check.
+    }
+    function Accept_Match(const Primary_, Second_: T_;
+      const Min_D, Next_Min_D: Single): Boolean; virtual;
+
+    {
       Called when a successful match is found. The default implementation
       adds the pair to Pair_Pool using Add_Pair.
 
@@ -176,6 +197,18 @@ type
     }
     function Diff(const Primary_, Second_: T_): Double; virtual; abstract;
 
+    {
+      Acceptance hook evaluated before the O(N) bidirectional uniqueness pass.
+      Default behaviour is the historical Min_D < reject rule; override it to
+      apply a ratio test that consumes Next_Min_D.
+
+      @param Min_D       Distance to the best element of Second_Pool.
+      @param Next_Min_D  Distance to the second-best element, or a large
+                         sentinel when Second_Pool holds a single element.
+    }
+    function Accept_Match(const Primary_, Second_: T_;
+      const Min_D, Next_Min_D: Double): Boolean; virtual;
+
     { Called when a match is found. Default adds the pair to Pair_Pool. }
     procedure Do_Matched(const Primary_, Second_: T_); virtual;
 
@@ -207,11 +240,23 @@ begin
   Pair_Pool.Add_Pair(Primary_, Second_);
 end;
 
+function TBidirectional_Matched<T_>.Accept_Match(const Primary_, Second_: T_;
+  const Min_D, Next_Min_D: Single): Boolean;
+begin
+  // Historical rule: an absolute cut-off on the best distance only.  The
+  // second-best distance is deliberately unused here so that every existing
+  // subclass keeps its original acceptance set.
+  Result := Min_D < reject;
+end;
+
 function TBidirectional_Matched<T_>.Compute_Matched: NativeInt;
+const
+  // Largest finite Single; used as "no second candidate" sentinel.
+  CSingle_Max = 3.4E+38;
 var
   tmp_ptr: TData_Pool___.PQueueStruct;
   p_rep, p_rep_2, s_rep: TData_Pool___.TRepeat___;
-  min_d, tmp_min_d: Single;
+  min_d, tmp_min_d, next_min_d: Single;
   successed: Boolean;
 begin
   Result := 0;
@@ -225,20 +270,28 @@ begin
   while (Primary_Pool.Num > 0) and (Second_Pool.Num > 0) do
     begin
       // 1 linear matched
+      // One scan of Second_Pool now yields both the best and the second-best
+      // distances.  The first node seeds the running minimum so the previous
+      // revision's duplicate Diff call on it is eliminated.
       tmp_ptr := Second_Pool.First;
       min_d := Diff(p_rep.queue^.Data, tmp_ptr^.Data);
+      next_min_d := CSingle_Max;
       s_rep := Second_Pool.Repeat_;
-      repeat
-        tmp_min_d := Diff(p_rep.queue^.Data, s_rep.queue^.Data);
-        if tmp_min_d < min_d then
-          begin
-            tmp_ptr := s_rep.queue;
-            min_d := tmp_min_d;
-          end;
-      until not s_rep.Next;
+      while s_rep.Next do
+        begin
+          tmp_min_d := Diff(p_rep.queue^.Data, s_rep.queue^.Data);
+          if tmp_min_d < min_d then
+            begin
+              next_min_d := min_d;
+              min_d := tmp_min_d;
+              tmp_ptr := s_rep.queue;
+            end
+          else if tmp_min_d < next_min_d then
+              next_min_d := tmp_min_d;
+        end;
 
-      // 2 linear matched
-      if min_d < reject then
+      // 2 bidirectional matched
+      if Accept_Match(p_rep.queue^.Data, tmp_ptr^.Data, min_d, next_min_d) then
         begin
           successed := True;
           p_rep_2 := Primary_Pool.Repeat_;
@@ -283,11 +336,21 @@ begin
   Pair_Pool.Add_Pair(Primary_, Second_);
 end;
 
+function TBidirectional_Matched_D<T_>.Accept_Match(const Primary_, Second_: T_;
+  const Min_D, Next_Min_D: Double): Boolean;
+begin
+  // Preserve the original absolute cut-off for every existing caller.
+  Result := Min_D < reject;
+end;
+
 function TBidirectional_Matched_D<T_>.Compute_Matched: NativeInt;
+const
+  // Largest finite Double; used as "no second candidate" sentinel.
+  CDouble_Max = 1.7E+308;
 var
   tmp_ptr: TData_Pool___.PQueueStruct;
   p_rep, p_rep_2, s_rep: TData_Pool___.TRepeat___;
-  min_d, tmp_min_d: Double;
+  min_d, tmp_min_d, next_min_d: Double;
   successed: Boolean;
 begin
   Result := 0;
@@ -301,20 +364,27 @@ begin
   while (Primary_Pool.Num > 0) and (Second_Pool.Num > 0) do
     begin
       // 1 linear matched
+      // Track best and second-best in the same pass.  Seed the minimum with
+      // the first node so it is not evaluated twice.
       tmp_ptr := Second_Pool.First;
       min_d := Diff(p_rep.queue^.Data, tmp_ptr^.Data);
+      next_min_d := CDouble_Max;
       s_rep := Second_Pool.Repeat_;
-      repeat
-        tmp_min_d := Diff(p_rep.queue^.Data, s_rep.queue^.Data);
-        if tmp_min_d < min_d then
-          begin
-            tmp_ptr := s_rep.queue;
-            min_d := tmp_min_d;
-          end;
-      until not s_rep.Next;
+      while s_rep.Next do
+        begin
+          tmp_min_d := Diff(p_rep.queue^.Data, s_rep.queue^.Data);
+          if tmp_min_d < min_d then
+            begin
+              next_min_d := min_d;
+              min_d := tmp_min_d;
+              tmp_ptr := s_rep.queue;
+            end
+          else if tmp_min_d < next_min_d then
+              next_min_d := tmp_min_d;
+        end;
 
-      // 2 linear matched
-      if min_d < reject then
+      // 2 bidirectional matched
+      if Accept_Match(p_rep.queue^.Data, tmp_ptr^.Data, min_d, next_min_d) then
         begin
           successed := True;
           p_rep_2 := Primary_Pool.Repeat_;
@@ -338,4 +408,3 @@ begin
 end;
 
 end.
- 

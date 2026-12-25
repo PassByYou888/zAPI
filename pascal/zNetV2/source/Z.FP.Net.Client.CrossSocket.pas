@@ -1,4 +1,4 @@
-﻿(*
+(*
 MIT License
 
 Copyright (c) 2026 by.LaoZhang qq600585
@@ -789,4 +789,3 @@ DisposeObjectAndNil(Global_CrossSocket_ClientPool);
 DisposeObjectAndNil(CrossSocket_Instance_Num);
 
 end.
- 

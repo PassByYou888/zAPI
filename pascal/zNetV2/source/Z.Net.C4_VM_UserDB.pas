@@ -566,8 +566,8 @@ begin
   msg_arry := Json.Data.A['Msg'];
   for i := 0 to msg_arry.Count - 1 do
     begin
-      FromUserName_ := umlGetFirstStr_Discontinuity(msg_arry.S[i], '|');
-      Msg_ := umlDeleteFirstStr_Discontinuity(msg_arry.S[i], '|');
+      FromUserName_ := umlGetFirstStr___(msg_arry.S[i], '|');
+      Msg_ := umlDeleteFirstStr___(msg_arry.S[i], '|');
       Recv_IO_Def.SendUser_Msg(FromUserName_, UserName_, Msg_);
     end;
   msg_arry.Clear;
@@ -579,8 +579,8 @@ begin
   request_friend_arry := Json.Data.A['request_friend'];
   for i := 0 to request_friend_arry.Count - 1 do
     begin
-      FromUserName_ := umlGetFirstStr_Discontinuity(request_friend_arry.S[i], '|');
-      Msg_ := umlDeleteFirstStr_Discontinuity(request_friend_arry.S[i], '|');
+      FromUserName_ := umlGetFirstStr___(request_friend_arry.S[i], '|');
+      Msg_ := umlDeleteFirstStr___(request_friend_arry.S[i], '|');
       Recv_IO_Def.SendUser_Request_Friend(FromUserName_, UserName_, Msg_);
     end;
   request_friend_arry.Clear;
@@ -865,7 +865,7 @@ begin
             break;
           end;
       if not found_ then
-          friend_arry.Add(DestFriendUserName_);
+          friend_arry.Add(DestFriendUserName_.Text);
 
       Json := UserIdentifierHash[DestFriendUserName_];
       friend_arry := Json.Data.A['friend'];
@@ -877,7 +877,7 @@ begin
             break;
           end;
       if not found_ then
-          friend_arry.Add(FromUserName_);
+          friend_arry.Add(FromUserName_.Text);
     end
   else
     begin
@@ -1094,7 +1094,7 @@ begin
 
   Json := JsonDatabase.NewData;
   arry := Json.Data.A['Identifier'];
-  arry.Add(UserName_);
+  arry.Add(UserName_.Text);
   Json.Data.S['PrimaryIdentifier'] := UserName_;
   Json.Data.S['Password'] := GenerateQuantumCryptographyPassword(passwd_.LowerText);
   Json.Data.D['RegTime'] := umlNow;
@@ -1236,7 +1236,7 @@ begin
     end;
 
   Json := UserIdentifierHash[UserName_];
-  Json.Data.A['Identifier'].Add(NewIdentifier_);
+  Json.Data.A['Identifier'].Add(NewIdentifier_.Text);
   UserIdentifierHash.Add(NewIdentifier_, Json);
   OutData.WriteBool(True);
   OutData.WriteString('new Identifier "%s" for user "%s"', [NewIdentifier_.Text, UserName_.Text]);
@@ -3164,4 +3164,3 @@ begin
 end;
 
 end.
- 

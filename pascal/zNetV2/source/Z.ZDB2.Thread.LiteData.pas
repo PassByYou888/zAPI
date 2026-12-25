@@ -1,4 +1,4 @@
-﻿(*
+(*
 MIT License
 
 Copyright (c) 2026 by.LaoZhang qq600585
@@ -210,6 +210,9 @@ type
     procedure Do_Th_Lite_Data_Position_Loaded(Sender: TZDB2_Th_Engine_Data; IO_: TMS64); virtual;
     // Extract data reading a byte range (offset, size) from each object.
     procedure Extract_Lite_Position(ThNum_: Integer; Position_Offset, Position_Read_Size: Int64); virtual;
+    { Bulk variant used by Extract_Lite_Position: one queue command per chunk of rows
+      instead of one per row, same per-row decode afterwards. }
+    procedure Bulk_Lite_Position_Load(Position_Offset, Position_Read_Size: Int64); virtual;
 
     // Comparison function for sorting Lite_Data by Sequence_ID (ascending).
     function Do_Lite_Data_Sort_By_Sequence_ID(var L, R: TZDB2_Th_Engine_Data): Integer; virtual;
@@ -254,6 +257,37 @@ type
   end;
 
 implementation
+
+{ A/B switches for the open path, read once and cached because they are consulted on
+  every table open. ZDB2_BULK_OPEN=0 restores the one command per row loader, which
+  is the only way to compare the two on the same machine. ZDB2_BULK_CHUNK=<n> sets
+  the rows per batch command (1..65536). }
+var
+  Bulk_Open_Cache: Integer = -1;
+  Bulk_Chunk_Cache: Integer = -1;
+
+function Bulk_Open_On: Boolean;
+begin
+  if Bulk_Open_Cache < 0 then
+      Bulk_Open_Cache := Ord(SysUtils.GetEnvironmentVariable('ZDB2_BULK_OPEN') <> '0');
+  Result := Bulk_Open_Cache = 1;
+end;
+
+function Bulk_Open_Chunk: Integer;
+var
+  s: string;
+begin
+  if Bulk_Chunk_Cache < 0 then
+    begin
+      s := SysUtils.GetEnvironmentVariable('ZDB2_BULK_CHUNK');
+      Bulk_Chunk_Cache := StrToIntDef(s, 1024);
+      if Bulk_Chunk_Cache < 1 then
+          Bulk_Chunk_Cache := 1;
+      if Bulk_Chunk_Cache > 65536 then
+          Bulk_Chunk_Cache := 65536;
+    end;
+  Result := Bulk_Chunk_Cache;
+end;
 
 constructor TZDB2_Lite_Data.Create;
 begin
@@ -449,6 +483,7 @@ begin
   FLite.Current_Data_Class := FLite_Data_Class;
   FLite.Owner_Lite := Self;
   FLite_Sequence_Pool := TZDB2_Lite_Sequence_ID_Pool.Create(1024 * 1024, nil);
+  FLite_Sequence_Pool.Track_Queue := False; // keyed set only: no queue node to unlink at teardown
   FLite_Engine_External_Header_Optimzied_Technology := False;
   FOn_Loaded_Sequence_ID := nil;
 end;
@@ -465,6 +500,7 @@ begin
   FLite.Current_Data_Class := FLite_Data_Class;
   FLite.Owner_Lite := Self;
   FLite_Sequence_Pool := TZDB2_Lite_Sequence_ID_Pool.Create(1024 * 1024, nil);
+  FLite_Sequence_Pool.Track_Queue := False; // keyed set only: no queue node to unlink at teardown
   FLite_Engine_External_Header_Optimzied_Technology := False;
   FOn_Loaded_Sequence_ID := nil;
 end;
@@ -481,6 +517,7 @@ begin
   FLite.Current_Data_Class := FLite_Data_Class;
   FLite.Owner_Lite := Self;
   FLite_Sequence_Pool := TZDB2_Lite_Sequence_ID_Pool.Create(1024 * 1024, nil);
+  FLite_Sequence_Pool.Track_Queue := False; // keyed set only: no queue node to unlink at teardown
   FLite_Engine_External_Header_Optimzied_Technology := False;
   FOn_Loaded_Sequence_ID := nil;
 end;
@@ -490,8 +527,11 @@ begin
   { stop copy }
   FLite.Stop_Copy;
 
-  { safe flush }
-  FLite.Flush(False);
+  { Safe flush, and safe means waiting: Flush(False) only posts the work, and the
+    marshal is freed on the next line, so a row still in the write queue would be
+    discarded with it. That is how a just inserted row went missing after a
+    reopen on macOS, where the writer thread loses the race more often. }
+  FLite.Flush(True);
 
   { reset owner }
   if FLite.Data_Marshal.Num > 0 then
@@ -621,8 +661,11 @@ begin
   { stop copy }
   FLite.Stop_Copy;
 
-  { safe flush }
-  FLite.Flush(False);
+  { Safe flush - waiting, not posting. The engine is disposed a few lines down,
+    and a queued row that has not been written yet dies with it. Skipping the
+    wait is a real data loss window, not just a shutdown nicety: the reopen in
+    06_sql/10_script lost the last row on macOS (and would, rarely, on Windows). }
+  FLite.Flush(True);
 
   { reset owner }
   if FLite.Data_Marshal.Num > 0 then
@@ -642,6 +685,7 @@ begin
   FLite.Current_Data_Class := FLite_Data_Class;
   FLite.Owner_Lite := Self;
   FLite_Sequence_Pool := TZDB2_Lite_Sequence_ID_Pool.Create(1024 * 1024, nil);
+  FLite_Sequence_Pool.Track_Queue := False; // keyed set only: no queue node to unlink at teardown
 end;
 
 procedure TZDB2_Lite.Do_Th_Lite_Data_Full_Loaded(Sender: TZDB2_Th_Engine_Data; IO_: TMS64);
@@ -713,10 +757,88 @@ begin
       FLite.Extract_External_Header(Extract_Done); { external-header optimize tech }
   if not Extract_Done then
     begin
-      FLite.Parallel_Position_Load_M(ThNum_, Position_Offset, Position_Read_Size, Do_Th_Lite_Data_Position_Loaded, nil);
+      { Position load is the table open path: one header per row. The parallel
+        loader submits one queue command per row, and a command costs ~160 us even
+        for 56 bytes, so a 100k row table opened in 17.7 s with the IO being a
+        rounding error. The batch path sends one command per chunk instead and
+        keeps the rest of the pipeline identical. }
+      if Bulk_Open_On then
+          Bulk_Lite_Position_Load(Position_Offset, Position_Read_Size)
+      else
+          FLite.Parallel_Position_Load_M(ThNum_, Position_Offset, Position_Read_Size, Do_Th_Lite_Data_Position_Loaded, nil);
     end;
 
   Rebuild_Lite_Requence();
+end;
+
+{ One command per chunk of rows, then the same per-row decode the parallel loader
+  used, so the rest of the open path cannot tell the difference. A chunk is a
+  trade: bigger chunks mean fewer round trips but a longer stall if the engine
+  wedges, and 1024 rows of 64 byte headers is 64 KB of buffers. }
+procedure TZDB2_Lite.Bulk_Lite_Position_Load(Position_Offset, Position_Read_Size: Int64);
+var
+  batch: TZDB2_Th_Position_Batch;
+  streams: array of TMS64;
+  insts: array of TZDB2_Th_Engine_Data;
+  cur_engine: TZDB2_Th_Queue;
+  count, i, k, chunk_n, max_chunk: Integer;
+begin
+  count := 0;
+  SetLength(insts, FLite.Data_Marshal.Num);
+  if FLite.Data_Marshal.Num > 0 then
+    with FLite.Data_Marshal.Repeat_ do
+      repeat
+        if (Queue^.Data <> nil) and Queue^.Data.Can_Load then
+          begin
+            insts[count] := Queue^.Data;
+            inc(count);
+          end;
+      until not Next;
+  if count = 0 then
+      exit;
+
+  max_chunk := Bulk_Open_Chunk;
+  i := 0;
+  while i < count do
+    begin
+      { A command belongs to one queue. Every Lite table runs one engine, but the
+        marshal is a general container, so a chunk never spans engines: if the next
+        row belongs to a different one, the chunk simply ends here. }
+      cur_engine := TZDB2_Lite_Data(insts[i]).Engine;
+      chunk_n := 0;
+      while (chunk_n < max_chunk) and (i + chunk_n < count) and
+        (TZDB2_Lite_Data(insts[i + chunk_n]).Engine = cur_engine) do
+          inc(chunk_n);
+
+      SetLength(batch.Ids, chunk_n);
+      SetLength(batch.Streams, chunk_n);
+      SetLength(batch.Ok, chunk_n);
+      SetLength(streams, chunk_n);
+      for k := 0 to chunk_n - 1 do
+        begin
+          streams[k] := TMS64.Create;
+          batch.Ids[k] := TZDB2_Lite_Data(insts[i + k]).ID;
+          batch.Streams[k] := streams[k];
+          batch.Ok[k] := False;
+        end;
+      try
+          cur_engine.Sync_Get_Position_Batch(@batch, Position_Offset, Position_Read_Size);
+        finally
+          for k := 0 to chunk_n - 1 do
+            begin
+              try
+                if batch.Ok[k] and (streams[k].Size > 0) then
+                  begin
+                    streams[k].Position := 0;
+                    Do_Th_Lite_Data_Position_Loaded(insts[i + k], streams[k]);
+                  end;
+              except
+              end;
+              DisposeObject(streams[k]);
+            end;
+        end;
+      i := i + chunk_n;
+    end;
 end;
 
 function TZDB2_Lite.Do_Lite_Data_Sort_By_Sequence_ID(var L, R: TZDB2_Th_Engine_Data): Integer;
@@ -919,4 +1041,3 @@ begin
 end;
 
 end.
- 

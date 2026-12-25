@@ -1006,10 +1006,19 @@ begin
             output_^ := bak_output_;
           end;
         end;
-      else
+      amNotify:
         begin
-          DoStatus('Illegal api "%s"', [input_.Data_Param.apiName.Text]);
-          exit;
+          DoStatus('Warning: API "%s" is registered as Notify but invoked as Call; no return value will be produced.', [input_.Data_Param.apiName.Text]);
+          try
+            if Assigned(api_.On_Notify) then
+              begin
+                api_.On_Notify(api_.Trigger, input_);
+                input_^ := bak_input_;
+              end;
+          except
+            DoStatus('execute notify-mode api "%s" (stdcall) execpet!', [input_.Data_Param.apiName.Text]);
+            input_^ := bak_input_;
+          end;
         end;
     end;
 
@@ -1028,11 +1037,12 @@ procedure TAPI_Tool.Execute_Notify(Memory_Param: TMem64);
   *       is freed. No result is produced. }
 var
   api_: TAPI_Info;
-  input_: PAPI_Data;
-  bak_input_: TAPI_Data;
+  input_, output_: PAPI_Data;
+  bak_input_, bak_output_: TAPI_Data;
 begin
   Running_API_Num.UnLock(Running_API_Num.LockP^ + 1);
   input_ := TAPI_Data.New_Param_From(Memory_Param);
+  output_ := TAPI_Data.New_Result;
   try
     api_ := API_Pool.Get_Default_Value(input_.Data_Param.apiName, nil);
     if api_ = nil then
@@ -1042,8 +1052,25 @@ begin
       end;
 
     bak_input_ := input_^;
+    bak_output_ := output_^;
 
     case api_.Mode of
+      amCall:
+        begin
+          DoStatus('Warning: API "%s" is registered as Call but invoked via Notify; any returned value will be discarded.', [input_.Data_Param.apiName.Text]);
+          try
+            if Assigned(api_.On_Call) then
+              begin
+                api_.On_Call(api_.Trigger, input_, output_);
+                input_^ := bak_input_;
+                output_^ := bak_output_;
+              end;
+          except
+            DoStatus('execute call-mode api "%s" (stdcall) execpet!', [input_.Data_Param.apiName.Text]);
+            input_^ := bak_input_;
+            output_^ := bak_output_;
+          end;
+        end;
       amNotify:
         begin
           try
@@ -1057,15 +1084,11 @@ begin
             input_^ := bak_input_;
           end;
         end;
-      else
-        begin
-          DoStatus('Illegal api "%s"', [input_.Data_Param.apiName.Text]);
-          exit;
-        end;
     end;
 
   finally
     TAPI_Data.Free_Data(input_);
+    TAPI_Data.Free_Data(output_);
     Running_API_Num.UnLock(Running_API_Num.LockP^ - 1);
   end;
 end;

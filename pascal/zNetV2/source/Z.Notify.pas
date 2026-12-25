@@ -1,4 +1,4 @@
-﻿(*
+(*
 MIT License
 
 Copyright (c) 2026 by.LaoZhang qq600585
@@ -523,12 +523,108 @@ procedure DelayFreeMem(Delay: Double; p1: Pointer); overload;
 function DelayFreeGetMem(Delay: Double; Size: NativeInt): Pointer;
 function DelayGetMem(Delay: Double; Size: NativeInt): Pointer;
 
+{
+  * Starts a background thread that drives the delayed free queue.
+  *
+  * The scheduler is documented as single thread friendly: Progress() is called
+  * from the host main loop. A console program, a Windows service, a Linux
+  * daemon, a test harness or any other headless process has no main loop, and
+  * there the queue only advances when a worker happens to call Synchronize.
+  * Everything posted with DelayFreeObj then stays alive until the process ends.
+  *
+  * Engine code posts one bridge per completed async operation, so a steady read
+  * load grows private bytes without bound in exactly those processes. An engine
+  * that wants to run headless calls this once and its queue drains like it does
+  * under a windowed host. It is opt in: a GUI host keeps full control of when
+  * Progress() runs, and Progress() itself is serialized by a lock so a host that
+  * pumps while the thread runs stays safe.
+}
+procedure Start_Auto_Progress(Interval_MS: Integer = 5);
+procedure Stop_Auto_Progress;
+function Auto_Progress_Running: Boolean;
+
 implementation
 
-uses Z.Status, Z.UnicodeMixedLib;
+uses Z.Status, Z.UnicodeMixedLib, SyncObjs;
 
 var
   Hooked_OnCheckThreadSynchronize: TOn_Check_Thread_Synchronize;
+
+  { Guards Progress. Nil until Start_Auto_Progress or the first Progress under a
+    drain thread; a nil lock is simply "not serialized", the single thread case. }
+  Notify_Progress_Lock: TCriticalSection = nil;
+
+type
+  { Drives SystemPostProgress from its own thread so a headless process drains
+    the delayed free queue exactly like a windowed one. It only calls Progress:
+    what runs is still the host's own tasks, one at a time. }
+  TZ_Notify_Auto_Progress_Thread = class(TThread)
+  protected
+    procedure Execute; override;
+  end;
+
+var
+  Notify_Auto_Progress_Thread: TZ_Notify_Auto_Progress_Thread = nil;
+  Notify_Auto_Progress_Stop: Boolean = False;
+  Notify_Auto_Progress_Interval: Integer = 5;
+
+procedure TZ_Notify_Auto_Progress_Thread.Execute;
+begin
+  while not Notify_Auto_Progress_Stop do
+    begin
+      TCompute.Sleep(Notify_Auto_Progress_Interval);
+      if Notify_Auto_Progress_Stop then
+          break;
+      if SystemPostProgress <> nil then
+        try
+            SystemPostProgress.Progress;
+        except
+        end;
+    end;
+end;
+
+function Auto_Progress_Running: Boolean;
+begin
+  Result := Notify_Auto_Progress_Thread <> nil;
+end;
+
+procedure Start_Auto_Progress(Interval_MS: Integer);
+begin
+  if Interval_MS < 1 then
+      Interval_MS := 1;
+  if Notify_Progress_Lock = nil then
+      exit; // unit is finalizing
+  Notify_Progress_Lock.Enter;
+  try
+    if Notify_Auto_Progress_Thread <> nil then
+        exit;
+    Notify_Auto_Progress_Interval := Interval_MS;
+    Notify_Auto_Progress_Stop := False;
+    Notify_Auto_Progress_Thread := TZ_Notify_Auto_Progress_Thread.Create(True);
+    Notify_Auto_Progress_Thread.FreeOnTerminate := False;
+    // POSIX targets: TThread.Priority does not accept tpLower there, and the
+    // priority hint is decorative for a maintenance thread, so it is Windows only
+    {$IFDEF MSWINDOWS}
+    Notify_Auto_Progress_Thread.Priority := tpLower;
+    {$ENDIF}
+    Notify_Auto_Progress_Thread.Start;
+  finally
+    Notify_Progress_Lock.Leave;
+  end;
+end;
+
+procedure Stop_Auto_Progress;
+var
+  t: TZ_Notify_Auto_Progress_Thread;
+begin
+  if Notify_Auto_Progress_Thread = nil then
+      exit;
+  t := Notify_Auto_Progress_Thread;
+  Notify_Auto_Progress_Thread := nil;
+  Notify_Auto_Progress_Stop := True;
+  t.WaitFor;
+  t.Free;
+end;
 
   {
     * Hook callback installed into Z.Core.OnCheckThreadSynchronize.
@@ -1294,37 +1390,47 @@ var
 var
   __Repeat__: TN_Post_Execute_List_Struct.TRepeat___;
 begin
-  if FPaused then
-      Exit;
-  if FPostIsRunning then
-      Exit;
-  if FPostExecute_Pool.Num <= 0 then
-      Exit;
-
-  FPostIsRunning := True;
-
-  tmp_Order := nil; // progress optimized
+  { Serialized because an engine running headless starts the auto drain, and then
+    the host main loop and that thread can both be inside Progress. The section is
+    recursive, so the cadencer's own nested call still passes. }
+  if Notify_Progress_Lock <> nil then
+      Notify_Progress_Lock.Enter;
   try
-    __Repeat__ := FPostExecute_Pool.Repeat_;
-    repeat
-      if __Repeat__.Queue^.Data.IsReady then
+    if FPaused then
+        Exit;
+    if FPostIsRunning then
+        Exit;
+    if FPostExecute_Pool.Num <= 0 then
+        Exit;
+
+    FPostIsRunning := True;
+
+    tmp_Order := nil; // progress optimized
+    try
+      __Repeat__ := FPostExecute_Pool.Repeat_;
+      repeat
+        if __Repeat__.Queue^.Data.IsReady then
+          begin
+            __Repeat__.Queue^.Data.FNewTime := __Repeat__.Queue^.Data.FNewTime + deltaTime;
+            if (__Repeat__.Queue^.Data.FNewTime >= __Repeat__.Queue^.Data.Delay) then
+              begin
+                if tmp_Order = nil then // progress optimized
+                    tmp_Order := TN_Post_Execute_Temp_Order_Struct.Create;
+                tmp_Order.Push(__Repeat__.Queue^.Data);
+              end;
+          end;
+      until not __Repeat__.Next;
+      if tmp_Order <> nil then // progress optimized
         begin
-          __Repeat__.Queue^.Data.FNewTime := __Repeat__.Queue^.Data.FNewTime + deltaTime;
-          if (__Repeat__.Queue^.Data.FNewTime >= __Repeat__.Queue^.Data.Delay) then
-            begin
-              if tmp_Order = nil then // progress optimized
-                  tmp_Order := TN_Post_Execute_Temp_Order_Struct.Create;
-              tmp_Order.Push(__Repeat__.Queue^.Data);
-            end;
+          Do_Run();
+          tmp_Order.Free;
         end;
-    until not __Repeat__.Next;
-    if tmp_Order <> nil then // progress optimized
-      begin
-        Do_Run();
-        tmp_Order.Free;
-      end;
+    finally
+        FPostIsRunning := False;
+    end;
   finally
-      FPostIsRunning := False;
+    if Notify_Progress_Lock <> nil then
+        Notify_Progress_Lock.Leave;
   end;
 end;
 
@@ -1364,14 +1470,22 @@ initialization
 { Save the original OnCheckThreadSynchronize hook and install ours. }
 Hooked_OnCheckThreadSynchronize := Z.Core.OnCheckThreadSynchronize;
 Z.Core.OnCheckThreadSynchronize := DoCheckThreadSynchronize;
+Notify_Progress_Lock := TCriticalSection.Create;
 SystemPostProgress := TCadencer_N_Progress_Tool.Create;
 Print_Tracking_Delay_Free := False;
 
 finalization
 
+{ Stop the drain before the scheduler it drives goes away. }
+Stop_Auto_Progress;
+
 { Restore the original hook and free the global scheduler. }
 Z.Core.OnCheckThreadSynchronize := Hooked_OnCheckThreadSynchronize;
 DisposeObject(SystemPostProgress);
+if Notify_Progress_Lock <> nil then
+  begin
+    Notify_Progress_Lock.Free;
+    Notify_Progress_Lock := nil;
+  end;
 
 end.
- 

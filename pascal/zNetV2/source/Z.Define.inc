@@ -1,4 +1,4 @@
-{$IFDEF FPC}
+ï»¿{$IFDEF FPC}
   {$UNDEF FPC_DEBUG}
 
   {$IFDEF FPC_DELPHI_MODE}
@@ -100,23 +100,22 @@
     {$UNDEF release}
     {$UNDEF INLINE_ASM}
     {$OPTIMIZATION OFF}
-    {$S+}   { open stack checks }
+    {$S+}   
   {$ELSE FPC_DEBUG}
     {$STACKFRAMES OFF}
     {$UNDEF debug}
     {$DEFINE release}
     {$DEFINE INLINE_ASM}
-    {$OPTIMIZATION LEVEL3}
-    {$OPTIMIZATION REGVAR}
-    {$S-}   { No stack checks ¨C faster, but risk of silent stack overflow }
+    {$OPTIMIZATION LEVEL2}
+    {$S-}   
   {$ENDIF FPC_DEBUG}
 
   {$CODEPAGE UTF8}
   {$PACKENUM 4}    
-  {$R-}   { No range checks ¨C faster, assumes all indices are valid }
-  {$I-}   { No I/O checks ¨C faster, use IOResult to handle errors manually }
+  {$R-}   
+  {$I-}   
 
-{$ELSE FPC} { IF DELPHI }
+{$ELSE FPC} 
   {$DEFINE Delphi}
 
   {$DEFINE LITTLE_ENDIAN}
@@ -232,24 +231,24 @@
 
   {$IFDEF release}
     {$DEFINE INLINE_ASM}
-    {$R-} { range check }
-    {$I-} { Input output checking }
+    {$R-} 
+    {$I-} 
     {$IF Defined(Android) or Defined(IOS) or Defined(Linux)}
-      {$O-} { close optimization }
+      {$O-} 
       {$UNDEF INLINE_ASM}
-      {$INLINE OFF} { inline }
+      {$INLINE OFF} 
     {$ELSE}
-      {$O+} { open optimization }
-      {$INLINE ON} { inline }
+      {$O+} 
+      {$INLINE ON} 
     {$IFEND}
     {$STRINGCHECKS OFF}
-    {$D-} { debug information }
+    {$D-} 
   {$ELSE release}
     {$UNDEF INLINE_ASM}
-    {$O-} { close optimization }
-    {$R-} { range check }
-    {$I-} { Input output checking }
-    {$D+} { debug information }
+    {$O-} 
+    {$R-} 
+    {$I-} 
+    {$D+} 
   {$ENDIF release}
 
   {$IF Defined(Android)}
@@ -417,15 +416,13 @@
 {$ENDIF Parallel}
 
 {$HINTS OFF}
-{$C+} { Assertions }
-{$M-} { Run-Time Type Information }
-{$H+} { long string }
-{$A+} { Word Align Data }
-{$Q-} { Overflow checking }
-{$B-} { Complete boolean evaluation }
-{$J-} { Writeable typed constants }
-{$T-} { Type-checked Pointers }
-{$X+} { Extended Syntax with Pointers }
+{$M-} 
+{$H+} 
+{$Q-} 
+{$B-} 
+{$J-} 
+{$T-} 
+{$X+} 
 
 
 {$POINTERMATH OFF}

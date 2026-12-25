@@ -1,4 +1,4 @@
-﻿(*
+(*
 MIT License
 
 Copyright (c) 2026 by.LaoZhang qq600585
@@ -122,7 +122,11 @@ const
   NI_MAXHOST = 1025;  // Maximum length of a host name for getnameinfo
   NI_MAXSERV = 32;    // Maximum length of a service name
 
-  {$IF DEFINED(FREEBSD)}
+  // BSD 家族（FreeBSD / macOS / NetBSD / OpenBSD / DragonFly）的 getnameinfo 标志值
+  // 与 Linux/glibc 不同：NUMERICHOST=2、NUMERICSERV=8。若沿用 Linux 的 1/2，
+  // 在 Darwin 上会被解释成 NOFQDN|NUMERICHOST，服务号按名字返回（如 "tungsten-http"），
+  // 导致 LocalPort 的 StrToInt 抛 EConvertError。
+  {$IF DEFINED(FREEBSD) OR DEFINED(DARWIN) OR DEFINED(BSD)}
   NI_NOFQDN       = $00000001;
   NI_NUMERICHOST  = $00000002;
   NI_NAMEREQD     = $00000004;
@@ -746,6 +750,35 @@ begin
 end;
 
 { *
+  * Looks_Like_Numeric_Host – cheap pre-check used to enable the numeric fast
+  * path of getaddrinfo.
+  *
+  * Rationale: on Windows a name resolution call for a literal address such as
+  * "127.0.0.1" still walks the resolver and costs roughly a millisecond. When a
+  * client opens tens of thousands of connections that dominates the whole
+  * ramp-up. Passing AI_NUMERICHOST short-circuits the resolver completely.
+}
+function Looks_Like_Numeric_Host(const AHost: SystemString): Boolean;
+var
+  i: Integer;
+  LCh: Char;
+begin
+  Result := False;
+  if AHost = '' then
+    Exit;
+  for i := 1 to Length(AHost) do
+    begin
+      LCh := AHost[i];
+      if (LCh >= '0') and (LCh <= '9') then
+        Continue;
+      if (LCh = '.') or (LCh = ':') then
+        Continue;
+      Exit; // any letter means it is a real name, let the resolver decide
+    end;
+  Result := True;
+end;
+
+{ *
   * GetAddrInfo – resolves host/service names to address info structures.
 }
 class function TSocketAPI.GetAddrInfo(const AHostName, AServiceName: SystemString;
@@ -755,10 +788,20 @@ var
   LHost, LService: Pointer;
   LRet: Integer;
   LAddrInfo: PRawAddrInfo;
+  LHints: TRawAddrInfo;
+  LNumeric: Boolean;
 begin
   Result := nil;
 
   LHostName := PureAddr(AHostName);
+
+  // Fast path: a literal address never needs the resolver. On Windows the
+  // difference is roughly 1 ms per call, which is the whole ramp-up budget
+  // when a client opens tens of thousands of connections.
+  LHints := AHints;
+  LNumeric := Looks_Like_Numeric_Host(LHostName);
+  if LNumeric then
+    LHints.ai_flags := LHints.ai_flags or AI_NUMERICHOST;
 
   {$IFDEF MSWINDOWS}
     if (LHostName <> '') then
@@ -769,7 +812,7 @@ begin
       LService := TPascalString(AServiceName).{$IFDEF UNICODE}BuildWideChar{$ELSE}BuildAnsiChar{$ENDIF}
     else
       LService := nil;
-    LRet := Z.FP.Net.Wship6.getaddrinfo(LHost, LService, @AHints, @LAddrInfo);
+    LRet := Z.FP.Net.Wship6.getaddrinfo(LHost, LService, @LHints, @LAddrInfo);
     TPascalString.{$IFDEF UNICODE}FreeWideChar{$ELSE}FreeAnsiChar{$ENDIF}(LHost);
     TPascalString.{$IFDEF UNICODE}FreeWideChar{$ELSE}FreeAnsiChar{$ENDIF}(LService);
   {$ELSE}
@@ -782,17 +825,24 @@ begin
     else
       LService := nil;
     {$IFDEF DELPHI}
-      LRet := Posix.NetDB.getaddrinfo(LHost, LService, AHints, Paddrinfo(LAddrInfo));
+      LRet := Posix.NetDB.getaddrinfo(LHost, LService, LHints, Paddrinfo(LAddrInfo));
     {$ELSE}
       //LRet := cNetDB.getaddrinfo(LHost, LService, @AHints, @LAddrInfo);
-      LRet := Z.FP.Net.SocketAPI.getaddrinfo(LHost, LService, @AHints, @LAddrInfo);
+      LRet := Z.FP.Net.SocketAPI.getaddrinfo(LHost, LService, @LHints, @LAddrInfo);
     {$ENDIF DELPHI}
     TPascalString.FreeAnsiChar(LHost);
     TPascalString.FreeAnsiChar(LService);
   {$ENDIF MSWINDOWS}
 
 
-  if (LRet <> 0) then Exit;
+  if (LRet <> 0) then
+    begin
+      // A literal that the numeric parser rejected (for example a purely
+      // numeric host name): fall back to the regular resolver once.
+      if LNumeric then
+        Result := GetAddrInfo(AHostName, AServiceName, AHints);
+      Exit;
+    end;
 
   Result := LAddrInfo;
 end;
@@ -855,7 +905,7 @@ begin
     getnameinfo(AAddr, AAddrLen, LIP, NI_MAXHOST, LServInfo, NI_MAXSERV, NI_NUMERICHOST or NI_NUMERICSERV);
 
     AIP := TPascalString.{$IFDEF UNICODE}ReadWideCharTo{$ELSE}ReadAnsiCharTo{$ENDIF}(LIP);
-    APort := StrToInt(TPascalString.{$IFDEF UNICODE}ReadWideCharTo{$ELSE}ReadAnsiCharTo{$ENDIF}(LServInfo));
+    APort := StrToIntDef(TPascalString.{$IFDEF UNICODE}ReadWideCharTo{$ELSE}ReadAnsiCharTo{$ENDIF}(LServInfo), 0);
     TPascalString.FreeWideChar(LIP);
     TPascalString.FreeWideChar(LServInfo);
   {$ELSE}
@@ -869,7 +919,7 @@ begin
     {$ENDIF DELPHI}
 
     AIP := TPascalString.ReadAnsiCharTo(LIP);
-    APort := StrToInt(TPascalString.ReadAnsiCharTo(LServInfo));
+    APort := StrToIntDef(TPascalString.ReadAnsiCharTo(LServInfo), 0);
     TPascalString.FreeAnsiChar(LIP);
     TPascalString.FreeAnsiChar(LServInfo);
   {$ENDIF MSWINDOWS}
@@ -1229,8 +1279,13 @@ end;
 }
 class function TSocketAPI.SetSockOpt<T>(const ASocket: TSocket; const ALevel,
   AOptionName: Integer; const AOptionValue: T): Integer;
+var
+  // 显式走 Pointer 重载：直接把 T 传给重载集在 Darwin 上会被判为二义
+  // （untyped const 版本与泛型版本同时匹配），这里用 Pointer 局部变量固定选址。
+  LValuePtr: Pointer;
 begin
-  Result := SetSockOpt(ASocket, ALevel, AOptionName, AOptionValue, SizeOf(T));
+  LValuePtr := @AOptionValue;
+  Result := SetSockOpt(ASocket, ALevel, AOptionName, LValuePtr, SizeOf(T));
 end;
 
 { *
@@ -1289,4 +1344,3 @@ begin
 end;
 
 end.
- 

@@ -93,7 +93,7 @@ type
   TZDB2_Th_Engine = class;
   TZDB2_Th_Engine_Static_Copy_Tech = class;
   TZDB2_Th_Engine_Dynamic_Copy_Tech = class;
-  TZDB2_Th_Engine_Data_Instance_Pool = class(TBigList<TZDB2_Th_Engine_Data>); // Pool of data instances ¨C used for temporary aggregation
+  TZDB2_Th_Engine_Data_Instance_Pool = class(TBigList<TZDB2_Th_Engine_Data>); // Pool of data instances ï¿½C used for temporary aggregation
   TZDB2_Th_Engine_Data_BigList___ = class(TCritical_BigList<TZDB2_Th_Engine_Data>); // Thread-safe big list of data objects (for engine internal list)
   TZDB2_Th_Engine_Marshal_BigList___ = class(TCritical_BigList<TZDB2_Th_Engine_Data>); // Marshal's data list (thread-safe)
   TZDB2_Th_Engine_Data_Instance_Recycle_Tool___ = class(TCritical_BigList<TZDB2_Th_Engine_Data>); // Recycle tool for data instances (thread-safe)
@@ -107,11 +107,11 @@ type
   // Bridge for GetData as Mem64 with callback events (C, M, P)
   TZDB2_Th_Engine_Get_Mem64_Data_Event_Bridge = class(TCore_Object_Intermediate)
   public
-    Source: TZDB2_Th_Engine_Data; // Source data object ¨C assigned by creator
-    OnResult_C: TOn_Mem64_And_State_Event_C; // C-style callback ¨C assigned by user
-    OnResult_M: TOn_Mem64_And_State_Event_M; // Method callback ¨C assigned by user
-    OnResult_P: TOn_Mem64_And_State_Event_P; // Nested/reference callback ¨C assigned by user
-    State: PCMD_State; // Pointer to state variable ¨C assigned by user
+    Source: TZDB2_Th_Engine_Data; // Source data object ï¿½C assigned by creator
+    OnResult_C: TOn_Mem64_And_State_Event_C; // C-style callback ï¿½C assigned by user
+    OnResult_M: TOn_Mem64_And_State_Event_M; // Method callback ï¿½C assigned by user
+    OnResult_P: TOn_Mem64_And_State_Event_P; // Nested/reference callback ï¿½C assigned by user
+    State: PCMD_State; // Pointer to state variable ï¿½C assigned by user
     constructor Create;
     procedure Do_Result(var Sender: TZDB2_Th_CMD_Mem64_And_State);
   end;
@@ -119,11 +119,11 @@ type
   // Bridge for GetData as Stream
   TZDB2_Th_Engine_Get_Stream_Data_Event_Bridge = class(TCore_Object_Intermediate)
   public
-    Source: TZDB2_Th_Engine_Data; // Source data object ¨C assigned by creator
-    OnResult_C: TOn_Stream_And_State_Event_C; // C-style callback ¨C assigned by user
-    OnResult_M: TOn_Stream_And_State_Event_M; // Method callback ¨C assigned by user
-    OnResult_P: TOn_Stream_And_State_Event_P; // Nested/reference callback ¨C assigned by user
-    State: PCMD_State; // Pointer to state variable ¨C assigned by user
+    Source: TZDB2_Th_Engine_Data; // Source data object ï¿½C assigned by creator
+    OnResult_C: TOn_Stream_And_State_Event_C; // C-style callback ï¿½C assigned by user
+    OnResult_M: TOn_Stream_And_State_Event_M; // Method callback ï¿½C assigned by user
+    OnResult_P: TOn_Stream_And_State_Event_P; // Nested/reference callback ï¿½C assigned by user
+    State: PCMD_State; // Pointer to state variable ï¿½C assigned by user
     constructor Create;
     procedure Do_Result(var Sender: TZDB2_Th_CMD_Stream_And_State);
   end;
@@ -140,14 +140,14 @@ type
   // Bridge for load data as Mem64 with post-thread event
   TZDB2_Th_Engine_Load_Mem64_Data_Event_Bridge = class(TCore_Object_Intermediate)
   private
-    R_State: TCMD_State; // Internal command state ¨C set by Do_Result
+    R_State: TCMD_State; // Internal command state ï¿½C set by Do_Result
     procedure Do_Event;
   public
-    Source: TZDB2_Th_Engine_Data; // Source data object ¨C assigned by creator
-    Mem64: TMem64; // Destination memory ¨C created internally
-    OnResult_C: TOn_ZDB2_Th_Engine_Load_Mem64_Data_Event_C; // C callback ¨C assigned by user
-    OnResult_M: TOn_ZDB2_Th_Engine_Load_Mem64_Data_Event_M; // Method callback ¨C assigned by user
-    OnResult_P: TOn_ZDB2_Th_Engine_Load_Mem64_Data_Event_P; // Nested callback ¨C assigned by user
+    Source: TZDB2_Th_Engine_Data; // Source data object ï¿½C assigned by creator
+    Mem64: TMem64; // Destination memory ï¿½C created internally
+    OnResult_C: TOn_ZDB2_Th_Engine_Load_Mem64_Data_Event_C; // C callback ï¿½C assigned by user
+    OnResult_M: TOn_ZDB2_Th_Engine_Load_Mem64_Data_Event_M; // Method callback ï¿½C assigned by user
+    OnResult_P: TOn_ZDB2_Th_Engine_Load_Mem64_Data_Event_P; // Nested callback ï¿½C assigned by user
     constructor Create;
     destructor Destroy; override;
     procedure Do_Result(var Sender: TZDB2_Th_CMD_Mem64_And_State);
@@ -162,17 +162,29 @@ type
   TOn_ZDB2_Th_Engine_Load_Stream_Data_Event_P = reference to procedure(Sender: TZDB2_Th_Engine_Data; Stream: TMS64; Successed: Boolean);
 {$ENDIF FPC}
 
+  // Load-stream callback that also returns the caller's own token.
+  // Why this type exists: the three callbacks above identify a completion by the
+  // data object alone. A caller that keeps several loads in flight for the *same*
+  // object cannot then tell which request a completion belongs to, and the usual
+  // workaround - storing the request slot on the data object - silently mixes the
+  // answers up when two threads read overlapping rows (measured: 564k wrong rows
+  // in 10 s). The token is opaque to the engine, travels on the per-submission
+  // bridge that already exists, and comes back unchanged on the worker thread.
+  TOn_ZDB2_Th_Engine_Load_Stream_Data_Event_X = procedure(Sender: TZDB2_Th_Engine_Data; Stream: TMS64; Successed: Boolean; Token: Pointer) of object;
+
   // Bridge for load data as Stream
   TZDB2_Th_Engine_Load_Stream_Data_Event_Bridge = class(TCore_Object_Intermediate)
   private
     R_State: TCMD_State;
     procedure Do_Event;
   public
-    Source: TZDB2_Th_Engine_Data; // Source data object ¨C assigned by creator
-    Stream: TMS64; // Destination stream ¨C created internally
+    Source: TZDB2_Th_Engine_Data; // Source data object ï¿½C assigned by creator
+    Stream: TMS64; // Destination stream ï¿½C created internally
     OnResult_C: TOn_ZDB2_Th_Engine_Load_Stream_Data_Event_C;
     OnResult_M: TOn_ZDB2_Th_Engine_Load_Stream_Data_Event_M;
     OnResult_P: TOn_ZDB2_Th_Engine_Load_Stream_Data_Event_P;
+    OnResult_X: TOn_ZDB2_Th_Engine_Load_Stream_Data_Event_X; // token-carrying callback, see Async_Load_Stream_X
+    Token: Pointer; // caller's request handle, stored per submission and never inspected here
     constructor Create;
     destructor Destroy; override;
     procedure Do_Result(var Sender: TZDB2_Th_CMD_Stream_And_State);
@@ -190,7 +202,7 @@ type
   // Bridge for save data events (ID result)
   TZDB2_Th_Engine_Save_Data_Event_Bridge = class(TCore_Object_Intermediate)
   public
-    Source: TZDB2_Th_Engine_Data; // Source data object ¨C assigned by creator
+    Source: TZDB2_Th_Engine_Data; // Source data object ï¿½C assigned by creator
     OnResult_C: TOn_ZDB2_Th_Engine_Save_Data_Event_C;
     OnResult_M: TOn_ZDB2_Th_Engine_Save_Data_Event_M;
     OnResult_P: TOn_ZDB2_Th_Engine_Save_Data_Event_P;
@@ -202,29 +214,29 @@ type
   // It contains its ID, size, ownership links, lock state, async counters, and flags.
   TZDB2_Th_Engine_Data = class(TCore_Object_Intermediate)
   private
-    FOwner: TZDB2_Th_Engine_Marshal; // Owner marshal ¨C assigned by Add()
-    FOwner_Data_Ptr: TZDB2_Th_Engine_Marshal_BigList___.PQueueStruct; // Pointer in marshal's list ¨C assigned by Add()
-    FTh_Engine: TZDB2_Th_Engine; // Engine that owns this data ¨C assigned by Add()
-    FTh_Engine_Data_Ptr: TZDB2_Th_Engine_Data_BigList___.PQueueStruct; // Pointer in engine's list ¨C assigned by Add()
-    FID: Integer; // Database object ID ¨C assigned by Add() or async save
-    FSize: Int64; // Data size (cached) ¨C updated by load/save operations
+    FOwner: TZDB2_Th_Engine_Marshal; // Owner marshal ï¿½C assigned by Add()
+    FOwner_Data_Ptr: TZDB2_Th_Engine_Marshal_BigList___.PQueueStruct; // Pointer in marshal's list ï¿½C assigned by Add()
+    FTh_Engine: TZDB2_Th_Engine; // Engine that owns this data ï¿½C assigned by Add()
+    FTh_Engine_Data_Ptr: TZDB2_Th_Engine_Data_BigList___.PQueueStruct; // Pointer in engine's list ï¿½C assigned by Add()
+    FID: Integer; // Database object ID ï¿½C assigned by Add() or async save
+    FSize: Int64; // Data size (cached) ï¿½C updated by load/save operations
 
     // temp data swap technology
     // When the data is in a long loop, it is not appended to the data structure, but stored in the underlying ZDB2 database and Temp_Swap_Pool.
     // after the long loop ends, the data will truly become a engine structure
-    FIs_Temp_Swap_Pool: Boolean; // True if temporarily in swap pool ¨C set by Add() when in loop
+    FIs_Temp_Swap_Pool: Boolean; // True if temporarily in swap pool ï¿½C set by Add() when in loop
 
     // In a multithreaded instance, data will be busy-loaded by multiple threads, First_Operation_Ready indicates that the data is ready
-    FFirst_Operation_Ready: Boolean; // True after first successful load ¨C set by Do_Ready()
+    FFirst_Operation_Ready: Boolean; // True after first successful load ï¿½C set by Do_Ready()
 
-    FInstance_Busy: Integer; // Number of active users ¨C incremented/decremented by Update_Instance_As_Busy/Free
-    FInstance_Last_Busy_Time: TTimeTick; // Last time instance was marked busy ¨C updated by Update_Instance_As_Busy/Free
-    FLocked: Boolean; // Lock flag for exclusive access ¨C set by Lock/UnLock
-    FSaveFailed_Do_Remove: Boolean; // If true, remove data on save failure ¨C default True
-    FAsync_Load_Num: Integer; // Number of pending async loads ¨C incremented/decremented by bridges
-    FAsync_Save_Num: Integer; // Number of pending async saves ¨C incremented/decremented by bridges
-    FPost_Free_Runing: Boolean; // True when instance is scheduled for freeing ¨C set by Remove()
-    FLoad_Data_Error: Boolean; // True if last load failed ¨C set by Update_State_Loading_Error
+    FInstance_Busy: Integer; // Number of active users ï¿½C incremented/decremented by Update_Instance_As_Busy/Free
+    FInstance_Last_Busy_Time: TTimeTick; // Last time instance was marked busy ï¿½C updated by Update_Instance_As_Busy/Free
+    FLocked: Boolean; // Lock flag for exclusive access ï¿½C set by Lock/UnLock
+    FSaveFailed_Do_Remove: Boolean; // If true, remove data on save failure ï¿½C default True
+    FAsync_Load_Num: Integer; // Number of pending async loads ï¿½C incremented/decremented by bridges
+    FAsync_Save_Num: Integer; // Number of pending async saves ï¿½C incremented/decremented by bridges
+    FPost_Free_Runing: Boolean; // True when instance is scheduled for freeing ï¿½C set by Remove()
+    FLoad_Data_Error: Boolean; // True if last load failed ï¿½C set by Update_State_Loading_Error
 
     procedure Wait_Unlock(timeOut: TTimeTick); overload; // Wait until unlocked with timeout
 
@@ -296,6 +308,10 @@ type
     procedure Async_Load_Stream_M(OnResult: TOn_ZDB2_Th_Engine_Load_Stream_Data_Event_M);
     procedure Async_Load_Mem64_M(OnResult: TOn_ZDB2_Th_Engine_Load_Mem64_Data_Event_M);
     procedure Async_Load_Stream_P(OnResult: TOn_ZDB2_Th_Engine_Load_Stream_Data_Event_P);
+    // Same load as Async_Load_Stream_M, but the completion returns Token.
+    // Use it whenever the caller may have two loads of the same data object in
+    // flight at once: it is the only way to tell the two completions apart.
+    procedure Async_Load_Stream_X(OnResult: TOn_ZDB2_Th_Engine_Load_Stream_Data_Event_X; Token: Pointer);
     procedure Async_Load_Mem64_P(OnResult: TOn_ZDB2_Th_Engine_Load_Mem64_Data_Event_P);
 
     // Asynchronous get-position data
@@ -355,6 +371,11 @@ type
   // Meta-class for creating data objects
   TZDB2_Th_Engine_Data_Class = class of TZDB2_Th_Engine_Data;
 
+  { P0.5: how the last Build ended. A database that cannot be opened must never look
+    like an empty database - callers would write into it and lose the old content. }
+  TZDB2_Build_Outcome = (boNone, boEmptyNew, boOpened, boRestoredFromBackup,
+    boQuarantined, boRemovedLegacy);
+
 {$ENDREGION 'Data_Engine'}
 {$REGION 'Copy_Technology'}
   // Callback types for iteration over data objects
@@ -369,13 +390,13 @@ type
   // Static copy technology: high-speed copy for small/mid-size databases (SSD-friendly)
   TZDB2_Th_Engine_Static_Copy_Tech = class(TCore_Object_Intermediate)
   private
-    Instance_Ptr: TZDB2_Th_Engine_Static_Copy_Instance_Pool.PQueueStruct; // Pool pointer ¨C set by constructor
+    Instance_Ptr: TZDB2_Th_Engine_Static_Copy_Instance_Pool.PQueueStruct; // Pool pointer ï¿½C set by constructor
   public
-    Owner: TZDB2_Th_Engine; // Owning engine ¨C set by constructor
-    Queue_ID_List_: TZDB2_ID_List; // List of IDs to copy ¨C built during run
-    Copy_To_Dest: U_String; // Destination file path ¨C set by user
-    Aborted: Boolean; // Abort flag ¨C set by Stop_Copy
-    Quiet: Boolean; // Suppress status messages ¨C set by user
+    Owner: TZDB2_Th_Engine; // Owning engine ï¿½C set by constructor
+    Queue_ID_List_: TZDB2_ID_List; // List of IDs to copy ï¿½C built during run
+    Copy_To_Dest: U_String; // Destination file path ï¿½C set by user
+    Aborted: Boolean; // Abort flag ï¿½C set by Stop_Copy
+    Quiet: Boolean; // Suppress status messages ï¿½C set by user
     constructor Create(Owner_: TZDB2_Th_Engine);
     destructor Destroy; override;
     procedure Do_Run(Sender: TCompute); // Background thread entry
@@ -384,13 +405,13 @@ type
   // Dynamic copy technology: slower but safe for large databases (HDD/network-friendly)
   TZDB2_Th_Engine_Dynamic_Copy_Tech = class(TCore_Object_Intermediate)
   private
-    Instance_Ptr: TZDB2_Th_Engine_Dynamic_Copy_Instance_Pool.PQueueStruct; // Pool pointer ¨C set by constructor
+    Instance_Ptr: TZDB2_Th_Engine_Dynamic_Copy_Instance_Pool.PQueueStruct; // Pool pointer ï¿½C set by constructor
   public
-    Owner: TZDB2_Th_Engine; // Owning engine ¨C set by constructor
-    Copy_To_Dest: U_String; // Destination file path ¨C set by user
-    Dynamic_Copy_Tech_Max_Queue: Integer; // Max pending async commands ¨C set by user (default 500)
-    Aborted: Boolean; // Abort flag ¨C set by Stop_Copy
-    Quiet: Boolean; // Suppress status messages ¨C set by user
+    Owner: TZDB2_Th_Engine; // Owning engine ï¿½C set by constructor
+    Copy_To_Dest: U_String; // Destination file path ï¿½C set by user
+    Dynamic_Copy_Tech_Max_Queue: Integer; // Max pending async commands ï¿½C set by user (default 500)
+    Aborted: Boolean; // Abort flag ï¿½C set by Stop_Copy
+    Quiet: Boolean; // Suppress status messages ï¿½C set by user
     constructor Create(Owner_: TZDB2_Th_Engine);
     destructor Destroy; override;
     procedure Do_Run(Sender: TCompute); // Background thread entry
@@ -403,6 +424,15 @@ type
     cmDynamic, // Slow secure copy, suitable for large HDD arrays
     cmAuto // Auto-select based on physics size and Static_Copy_Tech_Physics_Limit
     );
+  // Address mode: how a marshal spreads new data objects over its database files
+  TZDB2_Address_Mode =
+    (
+    amBalanced, // smallest file wins: rows spread evenly, every file stays hot
+    amSequential // fill one file up to Limit_Max_Physics_Space, then move to the next;
+                 // when every file is full the ring returns to the oldest one, whose
+                 // own limit thread removes the oldest rows. That is the shape a
+                 // rolling archive needs: a few hot files, the rest cold.
+    );
 {$ENDREGION 'Copy_Technology'}
 {$REGION 'Thread_Engine'}
 
@@ -410,74 +440,92 @@ type
   // a pool of data objects, and configuration parameters.
   TZDB2_Th_Engine = class(TCore_InterfacedObject_Intermediate)
   private
-    FLast_Backup_Execute_Time: TTimeTick; // Time of last backup ¨C set by copy thread
-    FCopy_Is_Busy: Boolean; // True if copy/backup in progress ¨C set by copy thread
-    FBackup_Directory: U_String; // Directory for backups ¨C set by user or config
+    FLast_Backup_Execute_Time: TTimeTick; // Time of last backup ï¿½C set by copy thread
+    FCopy_Is_Busy: Boolean; // True if copy/backup in progress ï¿½C set by copy thread
+    FBackup_Directory: U_String; // Directory for backups ï¿½C set by user or config
     procedure DoFree(var Data: TZDB2_Th_Engine_Data);
     procedure Do_Start_Backup_Thread(thSender: TCompute);
   private
     // temp data swap technology
-    Temp_Swap_Pool: TZDB2_Th_Engine_Data_BigList___; // Temporary pool during long loops ¨C created by constructor
+    Temp_Swap_Pool: TZDB2_Th_Engine_Data_BigList___; // Temporary pool during long loops ï¿½C created by constructor
     procedure Flush_Temp_Swap_Pool(); // Move temp data to main lists
     function Get_Temp_Swap_Pool_Memory_Size: Int64; // Total size of temp data
   private
     // flush state
-    FFlush_Activted_Num: Integer; // Number of pending flush NOP commands ¨C incremented by Flush
-    FFlush_Total_Run_Num: Integer; // Total flush runs ¨C incremented by flush command
+    FFlush_Activted_Num: Integer; // Number of pending flush NOP commands ï¿½C incremented by Flush
+    FFlush_Total_Run_Num: Integer; // Total flush runs ï¿½C incremented by flush command
     // rolling state
-    FRolling_Activted_Num: Integer; // Pending rolling removal count ¨C set by Do_Limit_Physics_Space
+    FRolling_Activted_Num: Integer; // Pending rolling removal count ï¿½C set by Do_Limit_Physics_Space
     // limit Physics Space thread state
-    FLimit_Physics_Space_Is_Running: Boolean; // True if limit thread is active ¨C set by Do_Limit_Physics_Space
+    FLimit_Physics_Space_Is_Running: Boolean; // True if limit thread is active ï¿½C set by Do_Limit_Physics_Space
   public
-    // Configuration ¨C all assigned by user or ReadConfig
+    // Configuration ï¿½C all assigned by user or ReadConfig
     Name: U_String; // Engine name (for logging)
-    Owner: TZDB2_Th_Engine_Marshal; // Parent marshal ¨C set by constructor
-    RemoveDatabaseOnDestroy: Boolean; // Delete database file on destroy ¨C default False
-    Cache_Mode: TZDB2_SpaceMode; // Operation mode ¨C default smBigData
-    Cache_Memory: Int64; // Cache memory limit ¨C default 64 MB
+    Owner: TZDB2_Th_Engine_Marshal; // Parent marshal ï¿½C set by constructor
+    RemoveDatabaseOnDestroy: Boolean; // Delete database file on destroy ï¿½C default False
+    Cache_Mode: TZDB2_SpaceMode; // Operation mode ï¿½C default smBigData
+    Cache_Memory: Int64; // Cache memory limit ï¿½C default 64 MB
     Database_File: U_String; // Database file path (empty = memory DB)
-    OnlyRead: Boolean; // Read-only mode ¨C default False
-    Delta: Int64; // Auto-append increment ¨C default 16 MB
-    BlockSize: Word; // Block size ¨C default 1536 bytes
-    Fast_Alloc_Space: Boolean; // Use fast allocation (no zero-fill) ¨C default True
-    First_Inited_Physics_Space: Int64; // Initial space on creation ¨C default Delta
+    OnlyRead: Boolean; // Read-only mode ï¿½C default False
+    Delta: Int64; // Auto-append increment ï¿½C default 16 MB
+    BlockSize: Word; // Block size ï¿½C default 1536 bytes
+    Fast_Alloc_Space: Boolean; // Use fast allocation (no zero-fill) ï¿½C default True
+    First_Inited_Physics_Space: Int64; // Initial space on creation ï¿½C default Delta
     Limit_Max_Physics_Space: Int64; // Max physical space (0 = unlimited)
-    Rolling_Space_Step: Integer; // Number of records to remove when limit reached ¨C default 100
-    Auto_Append_Space: Boolean; // Auto-append when out of space ¨C default True
+    Rolling_Space_Step: Integer; // Number of records to remove when limit reached ï¿½C default 100
+    Auto_Append_Space: Boolean; // Auto-append when out of space ï¿½C default True
+
+    { Fill order across the database files. Default is amSequential: one file is
+      filled to Limit_Max_Physics_Space before the next one is touched. }
+    Address_Mode: TZDB2_Address_Mode;
+    { Rolling archive: when every file is at its cap, keep the ring turning and let
+      the file that comes up next drop its oldest rows. Off (the default) means a
+      full database refuses new rows instead of overwriting history. }
+    Rolling_Mode: Boolean;
+    { How many of the created files this database may use, 0 means all of them.
+      The files past this number stay untouched, so a set of files can be sized for
+      the worst case and still be used at a smaller size today. }
+    File_Limit: Integer;
 
     // Cipher support
-    Cipher: TZDB2_Cipher; // Cipher object ¨C created by Build if Cipher_Security != None
-    Cipher_Security: TCipherSecurity; // Security algorithm ¨C default csNone
-    Cipher_password: U_String; // Password ¨C default 'DTC40@ZSERVER'
-    Cipher_Level: Integer; // Encryption level ¨C default 1
-    Cipher_Tail: Boolean; // Process tail ¨C default True
-    Cipher_CBC: Boolean; // Use CBC mode ¨C default True
+    Cipher: TZDB2_Cipher; // Cipher object ï¿½C created by Build if Cipher_Security != None
+    Cipher_Security: TCipherSecurity; // Security algorithm ï¿½C default csNone
+    Cipher_password: U_String; // Password ï¿½C default 'DTC40@ZSERVER'
+    Cipher_Level: Integer; // Encryption level ï¿½C default 1
+    Cipher_Tail: Boolean; // Process tail ï¿½C default True
+    Cipher_CBC: Boolean; // Use CBC mode ï¿½C default True
 
     // Backup and copy
-    Copy_Mode: TZDB2_Copy_Mode; // Copy mode ¨C default cmAuto
-    Static_Copy_Tech_Physics_Limit: Int64; // Threshold for static copy ¨C default 1 GB
-    Dynamic_Copy_Tech_Max_Queue: Integer; // Max queue for dynamic copy ¨C default 500
+    Copy_Mode: TZDB2_Copy_Mode; // Copy mode ï¿½C default cmAuto
+    Static_Copy_Tech_Physics_Limit: Int64; // Threshold for static copy ï¿½C default 1 GB
+    Dynamic_Copy_Tech_Max_Queue: Integer; // Max queue for dynamic copy ï¿½C default 500
 
     // Pool objects
-    Engine: TZDB2_Th_Queue; // Underlying queue engine ¨C created by Build
-    Th_Engine_Data_Pool: TZDB2_Th_Engine_Data_BigList___; // List of data objects ¨C created by constructor
-    Th_Engine_ID_Data_Pool: TZDB2_Th_Engine_ID_Data_Pool; // ID-to-data mapping ¨C created by constructor
-    Last_Build_Class: TZDB2_Th_Engine_Data_Class; // Last data class used ¨C set by Build
+    Engine: TZDB2_Th_Queue; // Underlying queue engine ï¿½C created by Build
+    Th_Engine_Data_Pool: TZDB2_Th_Engine_Data_BigList___; // List of data objects ï¿½C created by constructor
+    Th_Engine_ID_Data_Pool: TZDB2_Th_Engine_ID_Data_Pool; // ID-to-data mapping ï¿½C created by constructor
+    Last_Build_Class: TZDB2_Th_Engine_Data_Class; // Last data class used ï¿½C set by Build
 
     // External header
-    External_Header_Technology: Boolean; // Enable external header ¨C default True
-    External_Header_Data: TMem64; // External header data ¨C created by constructor
+    External_Header_Technology: Boolean; // Enable external header ï¿½C default True
+    External_Header_Data: TMem64; // External header data ï¿½C created by constructor
 
     // Fragment space (safe flush)
-    Fragment_Space_Enabled: Boolean; // Enable fragment buffer ¨C default True
-    Fragment_Space_Span: Int64; // Fragment span ¨C default 1 MB
-    Fragment_Space_Read_Buffer_Cache: Boolean; // Cache reads ¨C default True
-    Fragment_Space_Wait_hardware: Boolean; // Wait for hardware sync ¨C default True
-    Fragment_Space_Restore_Mode: TSafe_Flush_Restore_Mode; // Restore mode ¨C default sfLastHistory
-    Fragment_Space_Max_Flush_History_Num: Integer; // Max history entries ¨C default 10
+    Fragment_Space_Enabled: Boolean; // Enable fragment buffer ï¿½C default True
+    Fragment_Space_Span: Int64; // Fragment span ï¿½C default 1 MB
+    Fragment_Space_Read_Buffer_Cache: Boolean; // Cache reads ï¿½C default True
+    Fragment_Space_Wait_hardware: Boolean; // Wait for hardware sync ï¿½C default True
+    Fragment_Space_Restore_Mode: TSafe_Flush_Restore_Mode; // Restore mode ï¿½C default sfLastHistory
+    Fragment_Space_Max_Flush_History_Num: Integer; // Max history entries ï¿½C default 10
 
     // Automated recovery
-    Password_Error_Or_Fault_Shutdown_Remove_Database: Boolean; // Remove DB on cipher error ¨C default True
+    Password_Error_Or_Fault_Shutdown_Remove_Database: Boolean; // Remove DB on cipher error ï¿½C default True
+
+    // P0.5 recovery policy: never turn corruption into a silent empty database
+    Quarantine_Corrupt_Database: Boolean; // Move a damaged file aside instead of deleting it ï¿½C default True
+    Raise_On_Build_Error: Boolean; // Raise when a database on disk cannot be opened ï¿½C default True
+    Build_Outcome: TZDB2_Build_Outcome; // Result of the last Build
+    Build_Error: U_String; // Non empty when the last Build could not open the database
 
     // API
     constructor Create(Owner_: TZDB2_Th_Engine_Marshal); virtual;
@@ -542,11 +590,20 @@ type
 
   TZDB2_Th_Engine_Pool = class(TZDB2_Th_Engine_Pool_)
   private
-    FLast_Minimize_Size_Engine: TZDB2_Th_Engine_Pool_.PQueueStruct; // Cached engine with smallest size ¨C updated by Get_Minimize_Size_Engine
+    FLast_Minimize_Size_Engine: TZDB2_Th_Engine_Pool_.PQueueStruct;
+    { Cursor for amSequential: position of the file being filled right now, inside
+      the set of files File_Limit allows. Turning it into a ring is the rotation
+      in Get_Sequential_Engine. }
+    FSequential_Index: Integer; // Cached engine with smallest size ï¿½C updated by Get_Minimize_Size_Engine
   public
     constructor Create();
     procedure DoFree(var Data: TZDB2_Th_Engine); override;
     function Get_Minimize_Size_Engine(): TZDB2_Th_Engine; // Returns engine with smallest total data size
+    function Get_Address_Mode(): TZDB2_Address_Mode; // Fill order, read from the first engine
+    function Get_Fill_Limit(): Int64; // Per-file cap taken from the first engine (0 = none)
+    function Get_Rolling_Mode(): Boolean; // Ring on or off, from the first engine
+    function Get_File_Limit(): Integer; // How many files may be used, from the first engine
+    function Get_Sequential_Engine(): TZDB2_Th_Engine; // First file with room; needs a cap
     function Get_Minimize_Workload_Engine(): TZDB2_Th_Engine; // Returns engine with smallest queue load
     function All_Is_OnlyRead(): Boolean; // Check if all engines are read-only
   end;
@@ -566,10 +623,10 @@ type
   // IO thread data for loading full data as stream
   TZDB2_Th_Engine_Data_Load_Instance = class(TIO_Thread_Data)
   private
-    FStream: TMS64; // Temporary stream ¨C created internally
-    FLoad_Processor: TZDB2_Th_Engine_Data_Load_Processor; // Parent processor ¨C set by constructor
-    FData: TZDB2_Th_Engine_Data; // Data object to load ¨C set by constructor
-    FOnRun_C: TOn_ZDB2_Th_Engine_Data_Event_C; // User callback ¨C set by processor
+    FStream: TMS64; // Temporary stream ï¿½C created internally
+    FLoad_Processor: TZDB2_Th_Engine_Data_Load_Processor; // Parent processor ï¿½C set by constructor
+    FData: TZDB2_Th_Engine_Data; // Data object to load ï¿½C set by constructor
+    FOnRun_C: TOn_ZDB2_Th_Engine_Data_Event_C; // User callback ï¿½C set by processor
     FOnRun_M: TOn_ZDB2_Th_Engine_Data_Event_M;
     FOnRun_P: TOn_ZDB2_Th_Engine_Data_Event_P;
     procedure Do_Read_Stream_Result(var Sender: TZDB2_Th_CMD_Stream_And_State);
@@ -591,16 +648,16 @@ type
   // Processor for parallel full-data loading
   TZDB2_Th_Engine_Data_Load_Processor = class(TCore_Object_Intermediate)
   private
-    tatal_data_num_: Int64; // Total number of data items ¨C set by Run
-    buff: TZDB2_Th_Engine_Marshal_BigList___.PQueueArrayStruct; // Snapshot of data list ¨C built by Run
-    Max_Wait_Task_Num: Int64; // Max concurrent tasks ¨C default 1000
-    IO_Thread_Task_Num: TAtomInt64; // Number of pending IO tasks ¨C maintained internally
-    Loaded_Num, Error_Num: TAtomInt64; // Counts ¨C updated by instances
-    Task_Is_Run: Boolean; // True while running ¨C set by Run
-    OnRun_C: TOn_ZDB2_Th_Engine_Data_Event_C; // User callback ¨C assigned by user
+    tatal_data_num_: Int64; // Total number of data items ï¿½C set by Run
+    buff: TZDB2_Th_Engine_Marshal_BigList___.PQueueArrayStruct; // Snapshot of data list ï¿½C built by Run
+    Max_Wait_Task_Num: Int64; // Max concurrent tasks ï¿½C default 1000
+    IO_Thread_Task_Num: TAtomInt64; // Number of pending IO tasks ï¿½C maintained internally
+    Loaded_Num, Error_Num: TAtomInt64; // Counts ï¿½C updated by instances
+    Task_Is_Run: Boolean; // True while running ï¿½C set by Run
+    OnRun_C: TOn_ZDB2_Th_Engine_Data_Event_C; // User callback ï¿½C assigned by user
     OnRun_M: TOn_ZDB2_Th_Engine_Data_Event_M;
     OnRun_P: TOn_ZDB2_Th_Engine_Data_Event_P;
-    FTh_Pool: TIO_Thread_Base; // IO thread pool ¨C created by constructor
+    FTh_Pool: TIO_Thread_Base; // IO thread pool ï¿½C created by constructor
     procedure Do_Thread_Run(); // Background thread entry
   public
     constructor Create(ThNum_: Integer); // ThNum_ = number of IO threads
@@ -654,7 +711,7 @@ type
   private
     tatal_data_num_: Int64;
     buff: TZDB2_Th_Engine_Marshal_BigList___.PQueueArrayStruct;
-    Position_Offset, Position_ReadSize: Int64; // Read range ¨C set by user
+    Position_Offset, Position_ReadSize: Int64; // Read range ï¿½C set by user
     Max_Wait_Task_Num: Int64;
     IO_Thread_Task_Num: TAtomInt64;
     Loaded_Num, Error_Num: TAtomInt64;
@@ -689,7 +746,7 @@ type
   // IO thread data for block read
   TZDB2_Th_Engine_Block_Load_Instance = class(TIO_Thread_Data)
   private
-    FMem: TMem64; // Temporary memory ¨C created internally
+    FMem: TMem64; // Temporary memory ï¿½C created internally
     FLoad_Processor: TZDB2_Th_Engine_Block_Load_Processor;
     FData: TZDB2_Th_Engine_Data;
     FOnRun_C: TOn_ZDB2_Th_Engine_Block_Event_C;
@@ -716,7 +773,7 @@ type
   private
     tatal_data_num_: Int64;
     buff: TZDB2_Th_Engine_Marshal_BigList___.PQueueArrayStruct;
-    Block_Index, Block_Offset, Block_ReadSize: Integer; // Block parameters ¨C set by user
+    Block_Index, Block_Offset, Block_ReadSize: Integer; // Block parameters ï¿½C set by user
     Max_Wait_Task_Num: Int64;
     IO_Thread_Task_Num: TAtomInt64;
     Loaded_Num, Error_Num: TAtomInt64;
@@ -745,18 +802,18 @@ type
   // a master list of all data objects, recycle pools, and provides high-level operations.
   TZDB2_Th_Engine_Marshal = class(TCore_InterfacedObject_Intermediate)
   private
-    FCritical: TCritical; // Lock for marshal operations ¨C created by constructor
-    FLong_Loop_Num: Integer; // Number of active long loops ¨C incremented/decremented by Begin_Loop/End_Loop
-    Pool_Ptr: TZDB2_Th_Engine_Marshal_Pool.PQueueStruct; // Pool pointer ¨C set by constructor
+    FCritical: TCritical; // Lock for marshal operations ï¿½C created by constructor
+    FLong_Loop_Num: Integer; // Number of active long loops ï¿½C incremented/decremented by Begin_Loop/End_Loop
+    Pool_Ptr: TZDB2_Th_Engine_Marshal_Pool.PQueueStruct; // Pool pointer ï¿½C set by constructor
     procedure DoFree(var Data: TZDB2_Th_Engine_Data);
     procedure Do_Remove_First_Data_From_ThEngine(eng: TZDB2_Th_Engine; Recycle_Space_Size: Int64); // Helper for rolling removal
   public
-    Owner: TCore_Object; // User owner ¨C assigned by user
-    Data_Marshal: TZDB2_Th_Engine_Marshal_BigList___; // Master list of all data objects ¨C created by constructor
-    Engine_Pool: TZDB2_Th_Engine_Pool; // Pool of engines ¨C created by constructor
-    Instance_Recycle_Tool: TZDB2_Th_Engine_Data_Instance_Recycle_Tool___; // Recycle pool for data instances ¨C created by constructor
-    Data_Link_Recycle_Tool: TZDB2_Th_Engine_Data_Link_Recycle_Tool___; // Recycle pool for links ¨C created by constructor
-    Current_Data_Class: TZDB2_Th_Engine_Data_Class; // Default data class ¨C set by Build
+    Owner: TCore_Object; // User owner ï¿½C assigned by user
+    Data_Marshal: TZDB2_Th_Engine_Marshal_BigList___; // Master list of all data objects ï¿½C created by constructor
+    Engine_Pool: TZDB2_Th_Engine_Pool; // Pool of engines ï¿½C created by constructor
+    Instance_Recycle_Tool: TZDB2_Th_Engine_Data_Instance_Recycle_Tool___; // Recycle pool for data instances ï¿½C created by constructor
+    Data_Link_Recycle_Tool: TZDB2_Th_Engine_Data_Link_Recycle_Tool___; // Recycle pool for links ï¿½C created by constructor
+    Current_Data_Class: TZDB2_Th_Engine_Data_Class; // Default data class ï¿½C set by Build
     property Long_Loop_Num: Integer read FLong_Loop_Num;
 
     constructor Create(Owner_: TCore_Object); virtual;
@@ -967,7 +1024,7 @@ begin
   except
   end;
   AtomDec(Source.FAsync_Load_Num);
-  DelayFreeObj(1.0, Self);
+  ZDB2_Delay_Free_Object(Self, 500);
 end;
 
 constructor TZDB2_Th_Engine_Get_Stream_Data_Event_Bridge.Create;
@@ -1005,7 +1062,7 @@ begin
   except
   end;
   AtomDec(Source.FAsync_Load_Num);
-  DelayFreeObj(1.0, Self);
+  ZDB2_Delay_Free_Object(Self, 500);
 end;
 
 procedure TZDB2_Th_Engine_Load_Mem64_Data_Event_Bridge.Do_Event;
@@ -1031,7 +1088,7 @@ begin
   except
   end;
   AtomDec(Source.FAsync_Load_Num);
-  DelayFreeObj(1.0, Self);
+  ZDB2_Delay_Free_Object(Self, 500);
 end;
 
 constructor TZDB2_Th_Engine_Load_Mem64_Data_Event_Bridge.Create;
@@ -1077,10 +1134,12 @@ begin
         OnResult_M(Source, Stream, R_State = TCMD_State.csDone);
     if Assigned(OnResult_P) then
         OnResult_P(Source, Stream, R_State = TCMD_State.csDone);
+    if Assigned(OnResult_X) then
+        OnResult_X(Source, Stream, R_State = TCMD_State.csDone, Token);
   except
   end;
   AtomDec(Source.FAsync_Load_Num);
-  DelayFreeObj(1.0, Self);
+  ZDB2_Delay_Free_Object(Self, 500);
 end;
 
 constructor TZDB2_Th_Engine_Load_Stream_Data_Event_Bridge.Create;
@@ -1092,6 +1151,8 @@ begin
   OnResult_C := nil;
   OnResult_M := nil;
   OnResult_P := nil;
+  OnResult_X := nil;
+  Token := nil;
 end;
 
 destructor TZDB2_Th_Engine_Load_Stream_Data_Event_Bridge.Destroy;
@@ -1129,7 +1190,7 @@ begin
   if Source <> nil then
       Source.Do_Async_Save_Result(Sender);
 
-  DelayFreeObj(1.0, Self);
+  ZDB2_Delay_Free_Object(Self, 500);
 end;
 
 procedure TZDB2_Th_Engine_Data.Wait_Unlock(timeOut: TTimeTick);
@@ -1708,6 +1769,33 @@ begin
   else
     begin
       OnResult(Self, nil, False);
+    end;
+  UnLock;
+end;
+
+procedure TZDB2_Th_Engine_Data.Async_Load_Stream_X(OnResult: TOn_ZDB2_Th_Engine_Load_Stream_Data_Event_X; Token: Pointer);
+var
+  bridge_: TZDB2_Th_Engine_Load_Stream_Data_Event_Bridge;
+begin
+  Lock;
+  if FPost_Free_Runing then
+    begin
+      { Reported synchronously, exactly like the M variant. A caller must be able
+        to cope with an inline completion, so the token travels with it too. }
+      OnResult(Self, nil, False, Token);
+    end
+  else if (FID >= 0) then
+    begin
+      AtomInc(FAsync_Load_Num);
+      bridge_ := TZDB2_Th_Engine_Load_Stream_Data_Event_Bridge.Create;
+      bridge_.Source := Self;
+      bridge_.OnResult_X := OnResult;
+      bridge_.Token := Token;
+      Engine.Async_GetData_AsStream_M(FID, bridge_.Stream, bridge_.Do_Result);
+    end
+  else
+    begin
+      OnResult(Self, nil, False, Token);
     end;
   UnLock;
 end;
@@ -2602,7 +2690,11 @@ end;
 
 destructor TZDB2_Th_Engine_Static_Copy_Tech.Destroy;
 begin
-  if Instance_Ptr <> nil then
+  // The instance pool is a unit global. During finalisation it can already be
+  // gone, and an object that is still owned by another unit (Z.Notify's list)
+  // gets destroyed afterwards - touching the pool then is a segfault, so the
+  // pool is optional here rather than assumed.
+  if (Instance_Ptr <> nil) and (Static_Copy_Instance_Pool__ <> nil) then
     begin
       Static_Copy_Instance_Pool__.Remove_P(Instance_Ptr);
       Instance_Ptr := nil;
@@ -2618,55 +2710,73 @@ var
   th: TZDB2_Th_Queue;
   __repeat__: TZDB2_Th_Engine_Data_BigList___.TRepeat___;
   hnd: TZDB2_BlockHandle;
+  { True once this thread has incremented the owner's long loop counter. The
+    counter must be decremented exactly once, and only if it was incremented. }
+  loop_marked: Boolean;
 begin
+  loop_marked := False;
   Sender.Thread_Info := 'static copy technology';
-  if not Quiet then
-      DoStatus('static copy to %s', [umlGetFileName(Copy_To_Dest).Text]);
-
-  fs := TCore_FileStream.Create(Copy_To_Dest, fmCreate);
-  th := TZDB2_Th_Queue.Create(Owner.Cache_Mode, Owner.Cache_Memory, fs, True, False, Owner.Delta, Owner.BlockSize, Owner.Cipher);
-  if Owner.Fast_Alloc_Space then
-      th.Sync_Fast_Format_Custom_Space(umlMax(Owner.Engine.CoreSpace_Size, Owner.Delta), Owner.BlockSize)
-  else
-      th.Sync_Format_Custom_Space(umlMax(Owner.Engine.CoreSpace_Size, Owner.Delta), Owner.BlockSize, nil);
-
-  // check busy queue
-  while Owner.Engine.QueueNum > 0 do
-      TCompute.Sleep(1);
-  Owner.Owner.Check_Recycle_Pool;
-  Owner.Th_Engine_Data_Pool.Lock; // safe lock
-  AtomInc(Owner.Owner.FLong_Loop_Num); // lock loop
+  { The whole body is guarded. Copy_To_Dest creation, queue formatting and the
+    extract can all fail; without this guard any failure left FCopy_Is_Busy set
+    forever and Close_DB / Destroy then spin in `while FCopy_Is_Busy`. }
   try
-    // rebuild sequece
-    if Owner.Th_Engine_Data_Pool.num > 0 then
-      begin
-        __repeat__ := Owner.Th_Engine_Data_Pool.Repeat_;
-        repeat
-          if __repeat__.Queue^.Data <> nil then
-            begin
-              if __repeat__.Queue^.Data.Can_Load then
-                  Queue_ID_List_.Add(__repeat__.Queue^.Data.FID)
-            end;
-        until not __repeat__.Next;
-      end;
+    if not Quiet then
+        DoStatus('static copy to %s', [umlGetFileName(Copy_To_Dest).Text]);
+
+    fs := TCore_FileStream.Create(Copy_To_Dest, fmCreate);
+    th := TZDB2_Th_Queue.Create(Owner.Cache_Mode, Owner.Cache_Memory, fs, True, False, Owner.Delta, Owner.BlockSize, Owner.Cipher);
+    if Owner.Fast_Alloc_Space then
+        th.Sync_Fast_Format_Custom_Space(umlMax(Owner.Engine.CoreSpace_Size, Owner.Delta), Owner.BlockSize)
+    else
+        th.Sync_Format_Custom_Space(umlMax(Owner.Engine.CoreSpace_Size, Owner.Delta), Owner.BlockSize, nil);
+
+    // check busy queue
+    while Owner.Engine.QueueNum > 0 do
+        TCompute.Sleep(1);
+    Owner.Owner.Check_Recycle_Pool;
+    Owner.Th_Engine_Data_Pool.Lock; // safe lock
+    AtomInc(Owner.Owner.FLong_Loop_Num); // lock loop
+    loop_marked := True;
+    try
+      // rebuild sequece
+      if Owner.Th_Engine_Data_Pool.num > 0 then
+        begin
+          __repeat__ := Owner.Th_Engine_Data_Pool.Repeat_;
+          repeat
+            if __repeat__.Queue^.Data <> nil then
+              begin
+                if __repeat__.Queue^.Data.Can_Load then
+                    Queue_ID_List_.Add(__repeat__.Queue^.Data.FID)
+              end;
+          until not __repeat__.Next;
+        end;
+    finally
+        Owner.Th_Engine_Data_Pool.UnLock; // safe unlock
+    end;
+    try
+      hnd := TZDB2_Core_Space.Get_Handle(Queue_ID_List_);
+      Owner.Engine.Sync_Extract_To_Queue_Engine_And_Copy_Sequence_Table(hnd, th, @Aborted);
+      SetLength(hnd, 0);
+      { The dynamic path waits for its queue before rebuilding the sequence table;
+        this one never did, and disposeObjectAndNil(th) then closed the stream
+        with blocks still queued. The copy opened with "tail chain lost, header
+        mirror adopted" and md5 errors on the rows that never made it out. }
+      th.Wait_Queue();
+    except
+    end;
   finally
-      Owner.Th_Engine_Data_Pool.UnLock; // safe unlock
+    { Order matters: the destination stream must be closed before an aborted
+      backup file can be deleted, and the busy flag must be cleared before the
+      instance is released, otherwise a waiting Close_DB never wakes up. }
+    disposeObjectAndNil(th);
+    if Aborted then
+        umlDeleteFile(Copy_To_Dest);
+    Owner.FLast_Backup_Execute_Time := GetTimeTick();
+    Owner.FCopy_Is_Busy := False;
+    if loop_marked then
+        AtomDec(Owner.Owner.FLong_Loop_Num); // unlock loop
+    ZDB2_Delay_Free_Object(Self, 500);
   end;
-  try
-    hnd := TZDB2_Core_Space.Get_Handle(Queue_ID_List_);
-    Owner.Engine.Sync_Extract_To_Queue_Engine_And_Copy_Sequence_Table(hnd, th, @Aborted);
-    SetLength(hnd, 0);
-  except
-  end;
-  disposeObjectAndNil(th);
-  Owner.FLast_Backup_Execute_Time := GetTimeTick();
-  Owner.FCopy_Is_Busy := False;
-  AtomDec(Owner.Owner.FLong_Loop_Num); // unlock loop
-
-  // check aborted state
-  if Aborted then
-      umlDeleteFile(Copy_To_Dest);
-  DelayFreeObj(1.0, Self);
 end;
 
 constructor TZDB2_Th_Engine_Dynamic_Copy_Tech.Create(Owner_: TZDB2_Th_Engine);
@@ -2682,7 +2792,9 @@ end;
 
 destructor TZDB2_Th_Engine_Dynamic_Copy_Tech.Destroy;
 begin
-  if Instance_Ptr <> nil then
+  // Same finalisation hazard as the static copy tech: the pool global may be
+  // gone before this object is.
+  if (Instance_Ptr <> nil) and (Dynamic_Copy_Instance_Pool__ <> nil) then
     begin
       Dynamic_Copy_Instance_Pool__.Remove_P(Instance_Ptr);
       Instance_Ptr := nil;
@@ -2711,100 +2823,113 @@ var
   i: Int64;
   p: PData_State_;
   Table_: TZDB2_BlockHandle;
+  { True once the long loop counter was incremented by this thread. }
+  loop_marked: Boolean;
 begin
+  loop_marked := False;
   Sender.Thread_Info := 'dynamic copy technology';
-  if not Quiet then
-      DoStatus('dynamic copy to %s', [umlGetFileName(Copy_To_Dest).Text]);
+  { Same guard as the static copy: nothing may leave FCopy_Is_Busy set, because
+    Close_DB and Destroy wait for it without a timeout. }
+  try
+    if not Quiet then
+        DoStatus('dynamic copy to %s', [umlGetFileName(Copy_To_Dest).Text]);
 
-  fs := TCore_FileStream.Create(Copy_To_Dest, fmCreate);
-  th := TZDB2_Th_Queue.Create(Owner.Cache_Mode, Owner.Cache_Memory, fs, True, False, Owner.Delta, Owner.BlockSize, nil);
-  if Owner.Fast_Alloc_Space then
-      th.Sync_Fast_Format_Custom_Space(umlMax(Owner.Engine.CoreSpace_Size, Owner.Delta), Owner.BlockSize)
-  else
-      th.Sync_Format_Custom_Space(umlMax(Owner.Engine.CoreSpace_Size, Owner.Delta), Owner.BlockSize, nil);
+    fs := TCore_FileStream.Create(Copy_To_Dest, fmCreate);
+    th := TZDB2_Th_Queue.Create(Owner.Cache_Mode, Owner.Cache_Memory, fs, True, False, Owner.Delta, Owner.BlockSize, nil);
+    if Owner.Fast_Alloc_Space then
+        th.Sync_Fast_Format_Custom_Space(umlMax(Owner.Engine.CoreSpace_Size, Owner.Delta), Owner.BlockSize)
+    else
+        th.Sync_Format_Custom_Space(umlMax(Owner.Engine.CoreSpace_Size, Owner.Delta), Owner.BlockSize, nil);
 
-  Aborted := False;
-  // check busy queue
-  while Owner.Engine.QueueNum > 0 do
-      TCompute.Sleep(1);
-  Owner.Th_Engine_Data_Pool.Lock;
-  AtomInc(Owner.Owner.FLong_Loop_Num);
-  tatal_data_num_ := Owner.Th_Engine_Data_Pool.num;
-  buff := Owner.Th_Engine_Data_Pool.BuildArrayMemory();
-  Owner.Th_Engine_Data_Pool.UnLock;
+    Aborted := False;
+    // check busy queue
+    while Owner.Engine.QueueNum > 0 do
+        TCompute.Sleep(1);
+    Owner.Th_Engine_Data_Pool.Lock;
+    AtomInc(Owner.Owner.FLong_Loop_Num);
+    loop_marked := True;
+    tatal_data_num_ := Owner.Th_Engine_Data_Pool.num;
+    buff := Owner.Th_Engine_Data_Pool.BuildArrayMemory();
+    Owner.Th_Engine_Data_Pool.UnLock;
 
-  sour := TDynamic_Copy_Tech_Tech_Data_State_Order_.Create;
-  i := 0;
-  while i < tatal_data_num_ do
-    begin
-      if (buff^[i]^.Data <> nil) and (buff^[i]^.Data.Can_Load) then
-        begin
-          p := sour.Push_Null();
-          p^.Data.Mem64 := TMem64.Create;
-          p^.Data.State := TCMD_State.csDefault;
-          p^.Data.ID := buff^[i]^.Data.ID;
-          Owner.Engine.Async_GetData_AsMem64(p^.Data.ID, p^.Data.Mem64, @p^.Data.State);
-        end;
-      if sour.num > Dynamic_Copy_Tech_Max_Queue then
-        begin
-          repeat
-            while sour.First^.Data.State = TCMD_State.csDefault do
-                TCompute.Sleep(1);
+    sour := TDynamic_Copy_Tech_Tech_Data_State_Order_.Create;
+    i := 0;
+    while i < tatal_data_num_ do
+      begin
+        if (buff^[i]^.Data <> nil) and (buff^[i]^.Data.Can_Load) then
+          begin
+            p := sour.Push_Null();
+            p^.Data.Mem64 := TMem64.Create;
+            p^.Data.State := TCMD_State.csDefault;
+            p^.Data.ID := buff^[i]^.Data.ID;
+            Owner.Engine.Async_GetData_AsMem64(p^.Data.ID, p^.Data.Mem64, @p^.Data.State);
+          end;
+        if sour.num > Dynamic_Copy_Tech_Max_Queue then
+          begin
+            repeat
+              while sour.First^.Data.State = TCMD_State.csDefault do
+                  TCompute.Sleep(1);
 
-            if sour.First^.Data.State = TCMD_State.csDone then
-                th.Async_Append(sour.First^.Data.Mem64, True)
-            else
-                disposeObjectAndNil(sour.First^.Data.Mem64);
+              if sour.First^.Data.State = TCMD_State.csDone then
+                  th.Async_Append(sour.First^.Data.Mem64, True)
+              else
+                  disposeObjectAndNil(sour.First^.Data.Mem64);
 
-            sour.Next;
-          until sour.num <= umlMax(0, Dynamic_Copy_Tech_Max_Queue shr 1);
-        end;
-      if th.QueueNum > Dynamic_Copy_Tech_Max_Queue then
-        while th.QueueNum >= umlMax(0, Dynamic_Copy_Tech_Max_Queue shr 1) do
+              sour.Next;
+            until sour.num <= umlMax(0, Dynamic_Copy_Tech_Max_Queue shr 1);
+          end;
+        if th.QueueNum > Dynamic_Copy_Tech_Max_Queue then
+          while th.QueueNum >= umlMax(0, Dynamic_Copy_Tech_Max_Queue shr 1) do
+              TCompute.Sleep(1);
+
+        if Aborted then
+            break;
+        Inc(i);
+      end;
+    while sour.num > 0 do
+      begin
+        while sour.First^.Data.State = TCMD_State.csDefault do
             TCompute.Sleep(1);
 
-      if Aborted then
-          break;
-      Inc(i);
-    end;
-  while sour.num > 0 do
-    begin
-      while sour.First^.Data.State = TCMD_State.csDefault do
-          TCompute.Sleep(1);
+        if sour.First^.Data.State = TCMD_State.csDone then
+            th.Async_Append(sour.First^.Data.Mem64, True)
+        else
+            disposeObjectAndNil(sour.First^.Data.Mem64);
 
-      if sour.First^.Data.State = TCMD_State.csDone then
-          th.Async_Append(sour.First^.Data.Mem64, True)
-      else
-          disposeObjectAndNil(sour.First^.Data.Mem64);
+        sour.Next;
+      end;
+    DisposeObject(sour);
 
-      sour.Next;
-    end;
-  DisposeObject(sour);
+    // wait done
+    th.Wait_Queue();
 
-  // wait done
-  th.Wait_Queue();
+    // rebuild sequence table
+    th.Sync_Rebuild_And_Get_Sequence_Table(Table_);
+    th.Sync_Flush_Sequence_Table(Table_);
 
-  // rebuild sequence table
-  th.Sync_Rebuild_And_Get_Sequence_Table(Table_);
-  th.Sync_Flush_Sequence_Table(Table_);
+    if not Quiet then
+        DoStatus('dynamic copy done total num:%d size:%s file:%s', [length(Table_), umlSizeToStr(th.CoreSpace_Size).Text, Copy_To_Dest.Text]);
 
-  if not Quiet then
-      DoStatus('dynamic copy done total num:%d size:%s file:%s', [length(Table_), umlSizeToStr(th.CoreSpace_Size).Text, Copy_To_Dest.Text]);
-
-  SetLength(Table_, 0);
-  // free backup dest
-  DisposeObject(th);
-  // free backup
-  System.FreeMemory(buff);
-  // restore state
-  Owner.FLast_Backup_Execute_Time := GetTimeTick();
-  Owner.FCopy_Is_Busy := False;
-  AtomDec(Owner.Owner.FLong_Loop_Num);
-  // check aborted state
-  if Aborted then
-      umlDeleteFile(Copy_To_Dest);
-  // delay free self
-  DelayFreeObj(1.0, Self);
+    SetLength(Table_, 0);
+    // free backup dest; the finally below also disposes it, so it must be nilled
+    // here or the same queue would be freed twice on the normal path.
+    disposeObjectAndNil(th);
+    // free backup
+    System.FreeMemory(buff);
+    buff := nil;
+  finally
+    { Close the destination first (an aborted copy must be deletable), then
+      release the waiters: Close_DB / Destroy poll FCopy_Is_Busy forever. }
+    disposeObjectAndNil(th);
+    if Aborted then
+        umlDeleteFile(Copy_To_Dest);
+    Owner.FLast_Backup_Execute_Time := GetTimeTick();
+    Owner.FCopy_Is_Busy := False;
+    if loop_marked then
+        AtomDec(Owner.Owner.FLong_Loop_Num);
+    // delay free self
+    ZDB2_Delay_Free_Object(Self, 500);
+  end;
 end;
 
 procedure TZDB2_Th_Engine.DoFree(var Data: TZDB2_Th_Engine_Data);
@@ -2848,6 +2973,9 @@ var
   Static_Copy_Tech_inst: TZDB2_Th_Engine_Static_Copy_Tech;
   // dynamic backup technology
   Dynamic_Copy_Tech_inst: TZDB2_Th_Engine_Dynamic_Copy_Tech;
+  { Set once a copy thread has been started; that thread then clears
+    FCopy_Is_Busy itself when it is done. }
+  handed_off: Boolean;
 
   function Make_backup_File_Name: U_String;
   var
@@ -2872,9 +3000,15 @@ var
 
 
 begin
+  { Until one of the copy threads above is actually started, this thread is the
+    only owner of the busy flag; if anything here fails, the flag has to be
+    cleared or every later Close_DB waits forever. }
+  handed_off := False;
   Reserve_ := PWORD(thSender.UserData)^;
   Dispose(PWORD(thSender.UserData));
+  thSender.UserData := nil;
 
+  try
   db_path := Get_Backup_Directory();
   db_file := umlGetFileName(Engine.Database_FileName);
 
@@ -2916,6 +3050,7 @@ begin
       Owner.Check_Recycle_Pool;
       Static_Copy_Tech_inst.Copy_To_Dest := Make_backup_File_Name();
       Static_Copy_Tech_inst.Quiet := False;
+      handed_off := True; // the thread below owns the busy flag from now on
       TCompute.RunM(nil, Self, Static_Copy_Tech_inst.Do_Run); // run static-backup thread
     end
   else
@@ -2926,8 +3061,13 @@ begin
       Dynamic_Copy_Tech_inst.Dynamic_Copy_Tech_Max_Queue := Dynamic_Copy_Tech_Max_Queue;
       Dynamic_Copy_Tech_inst.Copy_To_Dest := Make_backup_File_Name();
       Dynamic_Copy_Tech_inst.Quiet := False;
+      handed_off := True; // the thread below owns the busy flag from now on
       TCompute.RunM(nil, Self, Dynamic_Copy_Tech_inst.Do_Run); // run dynamic-backup thread
     end;
+  finally
+    if not handed_off then
+        FCopy_Is_Busy := False;
+  end;
 end;
 
 procedure TZDB2_Th_Engine.Flush_Temp_Swap_Pool;
@@ -2968,6 +3108,16 @@ end;
 constructor TZDB2_Th_Engine.Create(Owner_: TZDB2_Th_Engine_Marshal);
 begin
   inherited Create;
+  { Every command round trip waits on a Sleep tick: at the default 15.6 ms this
+    turns a 25 row page into 31 ms of waiting. Refcounted per engine. }
+  ZDB2_Timer_Resolution_Acquire;
+  { The engine is what queues the async completion bridges, so the engine is what
+    has to guarantee they are released. Z.Notify documents the queue as host
+    driven, and a console program, service or test host has no main loop to drive
+    it: without this the queue only advances when a worker happens to call
+    Synchronize, and every read keeps its row buffer until exit (8 KB per row,
+    measured). Start_Auto_Progress is idempotent and refcount free. }
+  Start_Auto_Progress(5);
   FLast_Backup_Execute_Time := GetTimeTick();
   FCopy_Is_Busy := False;
   FBackup_Directory := '';
@@ -2997,6 +3147,9 @@ begin
   Cipher_Tail := True;
   Cipher_CBC := True;
   Copy_Mode := TZDB2_Copy_Mode.cmAuto;
+  Address_Mode := amSequential;
+  Rolling_Mode := False;
+  File_Limit := 0;
   Static_Copy_Tech_Physics_Limit := 1024 * 1024 * 1024;
   Dynamic_Copy_Tech_Max_Queue := 500;
   Engine := nil;
@@ -3008,17 +3161,63 @@ begin
   External_Header_Technology := True;
   External_Header_Data := TMem64.CustomCreate(8 * 1024 * 1024);
   Fragment_Space_Enabled := True;
+  { diagnostic switch: ZDB2_NO_FRAGMENT=1 runs the engine on a plain file stream, so a
+    ghost row can be attributed to the fragment buffer or cleared of it }
+  if GetEnvironmentVariable('ZDB2_NO_FRAGMENT') = '1' then
+      Fragment_Space_Enabled := False;
   Fragment_Space_Span := 1024 * 1024;
   Fragment_Space_Read_Buffer_Cache := True;
   Fragment_Space_Wait_hardware := True;
   Fragment_Space_Restore_Mode := TSafe_Flush_Restore_Mode.sfLastHistory;
   Fragment_Space_Max_Flush_History_Num := 10;
   Password_Error_Or_Fault_Shutdown_Remove_Database := True;
+  Quarantine_Corrupt_Database := True;
+  Raise_On_Build_Error := True;
+  Build_Outcome := TZDB2_Build_Outcome.boNone;
+  Build_Error := '';
 end;
 
 destructor TZDB2_Th_Engine.Destroy;
 begin
+  ZDB2_Timer_Resolution_Release;
+  { An engine may be released by its caller before the marshal is freed. The
+    marshal keeps a non-owning entry in Engine_Pool for iteration, so detach it
+    here; otherwise the pool keeps a dangling pointer and the next recycle pass
+    dereferences freed memory. Null the slot first: Remove_P calls DoFree, and
+    DoFree(nil) is a no-op instead of a recursive dispose of this object. }
+  if (Owner <> nil) and (Owner.Engine_Pool <> nil) then
+    begin
+      Owner.Engine_Pool.Lock;
+      try
+        if Owner.Engine_Pool.Num > 0 then
+          with Owner.Engine_Pool.Repeat_ do
+            repeat
+              if Queue^.Data = Self then
+                begin
+                  Queue^.Data := nil;
+                  Owner.Engine_Pool.Remove_P(Queue, False);
+                  break;
+                end;
+            until not Next;
+      finally
+        Owner.Engine_Pool.UnLock;
+      end;
+    end;
   try
+    { A rolling trim runs on a worker thread and walks this engine's data pool. If
+      the engine is freed while it is still walking, it dereferences freed links
+      and the process dies at shutdown. Wait for it the same way the copy task is
+      waited for below. }
+    if FLimit_Physics_Space_Is_Running then
+      begin
+        if Database_File <> '' then
+            DoStatus('"%s" wait rolling task...', [Database_File.Text])
+        else
+            DoStatus('wait rolling task...');
+        while FLimit_Physics_Space_Is_Running do
+            TCompute.Sleep(1);
+      end;
+
     if FCopy_Is_Busy then
       begin
         Stop_Copy();
@@ -3072,6 +3271,14 @@ begin
   First_Inited_Physics_Space := EStrToInt64(cfg.GetDefaultValue('First_Inited_Physics_Space', umlIntToStr(First_Inited_Physics_Space)), First_Inited_Physics_Space);
   Limit_Max_Physics_Space := EStrToInt64(cfg.GetDefaultValue('Limit_Max_Physics_Space', umlIntToStr(Limit_Max_Physics_Space)), Limit_Max_Physics_Space);
   Rolling_Space_Step := EStrToInt(cfg.GetDefaultValue('Rolling_Space_Step', umlIntToStr(Rolling_Space_Step)), Rolling_Space_Step);
+  { Absent means Sequential: filling one file at a time is the default now, and a
+    database that wants the old even spread writes Balanced into its config. }
+  if SameText(cfg.GetDefaultValue('Address_Mode', 'Sequential'), 'Balanced') then
+      Address_Mode := amBalanced
+  else
+      Address_Mode := amSequential;
+  Rolling_Mode := EStrToBool(cfg.GetDefaultValue('Rolling_Mode', umlBoolToStr(Rolling_Mode)), Rolling_Mode);
+  File_Limit := EStrToInt(cfg.GetDefaultValue('File_Limit', umlIntToStr(File_Limit)), File_Limit);
   Auto_Append_Space := EStrToBool(cfg.GetDefaultValue('Auto_Append_Space', umlBoolToStr(Auto_Append_Space)), Auto_Append_Space);
   Cipher_Security := TZDB2_Cipher.GetCipherSecurity(cfg.GetDefaultValue('Security', TCipher.CCipherSecurityName[Cipher_Security]));
   Cipher_password := cfg.GetDefaultValue('Password', Cipher_password);
@@ -3133,6 +3340,12 @@ begin
   cfg.SetDefaultValue('First_Inited_Physics_Space', umlIntToStr(First_Inited_Physics_Space));
   cfg.SetDefaultValue('Limit_Max_Physics_Space', umlIntToStr(Limit_Max_Physics_Space));
   cfg.SetDefaultValue('Rolling_Space_Step', umlIntToStr(Rolling_Space_Step));
+  if Address_Mode = amBalanced then
+      cfg.SetDefaultValue('Address_Mode', 'Balanced')
+  else
+      cfg.SetDefaultValue('Address_Mode', 'Sequential');
+  cfg.SetDefaultValue('Rolling_Mode', umlBoolToStr(Rolling_Mode));
+  cfg.SetDefaultValue('File_Limit', umlIntToStr(File_Limit));
   cfg.SetDefaultValue('Auto_Append_Space', umlBoolToStr(Auto_Append_Space));
   cfg.SetDefaultValue('; Security', 'None(Default),DES64,DES128,DES192,Blowfish,LBC,LQC,RNG32,RNG64,LSC,XXTea512,RC6,Serpent,Mars,Rijndael,TwoFish,AES128,AES192,AES256');
   cfg.SetDefaultValue('Security', TCipher.CCipherSecurityName[Cipher_Security]);
@@ -3444,27 +3657,42 @@ var
   // dynamic backup technology
   Dynamic_Copy_Tech_inst: TZDB2_Th_Engine_Dynamic_Copy_Tech;
 begin
-  // static backup technology
-  if (Copy_Mode = TZDB2_Copy_Mode.cmStatic) or
-    ((Copy_Mode = TZDB2_Copy_Mode.cmAuto) and (Engine.CoreSpace_Physics_Size < Static_Copy_Tech_Physics_Limit)) then
-    begin
-      // backup instance
-      Static_Copy_Tech_inst := TZDB2_Th_Engine_Static_Copy_Tech.Create(Self);
-      Owner.Check_Recycle_Pool;
-      Static_Copy_Tech_inst.Copy_To_Dest := Dest_;
-      Static_Copy_Tech_inst.Quiet := False;
-      TCompute.RunM(nil, Self, Static_Copy_Tech_inst.Do_Run); // run static-backup thread
-    end
-  else
-    begin
-      // dynamic backup technology
-      Dynamic_Copy_Tech_inst := TZDB2_Th_Engine_Dynamic_Copy_Tech.Create(Self);
-      Owner.Check_Recycle_Pool;
-      Dynamic_Copy_Tech_inst.Dynamic_Copy_Tech_Max_Queue := Dynamic_Copy_Tech_Max_Queue;
-      Dynamic_Copy_Tech_inst.Copy_To_Dest := Dest_;
-      Dynamic_Copy_Tech_inst.Quiet := False;
-      TCompute.RunM(nil, Self, Dynamic_Copy_Tech_inst.Do_Run); // run dynamic-backup thread
-    end;
+  { The copy threads clear FCopy_Is_Busy in their own finally block, but nobody
+    set it here. Without this the flag stayed False for the whole copy, so
+    Wait_Copy returned at once and the caller could close the database while a
+    copy thread was still reading it. Backup() has always guarded this way. }
+  if FCopy_Is_Busy then
+      exit;
+  FCopy_Is_Busy := True;
+  try
+    // static backup technology
+    if (Copy_Mode = TZDB2_Copy_Mode.cmStatic) or
+      ((Copy_Mode = TZDB2_Copy_Mode.cmAuto) and (Engine.CoreSpace_Physics_Size < Static_Copy_Tech_Physics_Limit)) then
+      begin
+        // backup instance
+        Static_Copy_Tech_inst := TZDB2_Th_Engine_Static_Copy_Tech.Create(Self);
+        Owner.Check_Recycle_Pool;
+        Static_Copy_Tech_inst.Copy_To_Dest := Dest_;
+        Static_Copy_Tech_inst.Quiet := False;
+        TCompute.RunM(nil, Self, Static_Copy_Tech_inst.Do_Run); // run static-backup thread
+        Static_Copy_Tech_inst := nil; // the thread owns it now and frees it
+      end
+    else
+      begin
+        // dynamic backup technology
+        Dynamic_Copy_Tech_inst := TZDB2_Th_Engine_Dynamic_Copy_Tech.Create(Self);
+        Owner.Check_Recycle_Pool;
+        Dynamic_Copy_Tech_inst.Dynamic_Copy_Tech_Max_Queue := Dynamic_Copy_Tech_Max_Queue;
+        Dynamic_Copy_Tech_inst.Copy_To_Dest := Dest_;
+        Dynamic_Copy_Tech_inst.Quiet := False;
+        TCompute.RunM(nil, Self, Dynamic_Copy_Tech_inst.Do_Run); // run dynamic-backup thread
+        Dynamic_Copy_Tech_inst := nil;
+      end;
+  except
+    { Nothing was handed off, so nobody will clear the flag but us. }
+    FCopy_Is_Busy := False;
+    raise;
+  end;
 end;
 
 procedure TZDB2_Th_Engine.Stop_Copy;
@@ -3812,8 +4040,12 @@ procedure TZDB2_Th_Engine.Build(Data_Class: TZDB2_Th_Engine_Data_Class);
 var
   Hash_L: THashStringList;
   Stream: TCore_Stream;
+  Table_Undo_Restored_: Integer;
   Queue_Table_: TZDB2_BlockHandle;
   ID_Size_Buffer: TSequence_Table_ID_Size_Buffer;
+  Quarantined_To: U_String;
+  seq_ok: Boolean;
+  id_ok: Boolean;
   i: Integer;
 begin
 {$IFDEF SHOW_ZDB2_THREAD_BUILD_LOG}
@@ -3882,6 +4114,15 @@ begin
   end;
 
   try
+    { P0.3: put back a table that a crash left torn, before anything validates the
+      file - CheckStream opens read-only and cannot repair, and a failed check makes
+      the caller drop the database. }
+    if (Stream.Size > 0) and (umlTrimSpace(Database_File) <> '') then
+      begin
+        if TZDB2_Core_Space.Replay_Table_Journal(Stream, Database_File, Table_Undo_Restored_) then
+            DoStatus('"%s" space table rolled back from journal, %d chunk(s) restored.',
+              [umlGetFileName(Database_File).Text, Table_Undo_Restored_]);
+      end;
     if (Stream.Size = 0) then
       begin
         // check stream
@@ -3892,6 +4133,7 @@ begin
             Engine.Async_Fast_Format_Custom_Space(First_Inited_Physics_Space, BlockSize)
         else
             Engine.Async_Format_Custom_Space(First_Inited_Physics_Space, BlockSize);
+        Build_Outcome := TZDB2_Build_Outcome.boEmptyNew;
       end
     else if TZDB2_Core_Space.CheckStream(Stream, Cipher, Found_Backup()) then // check open from cipher and check Fault Shutdown
       begin
@@ -3900,10 +4142,20 @@ begin
         Engine.Auto_Append_Space := Auto_Append_Space;
         // init sequence
         DoStatus('"%s" load sequence table', [umlGetFileName(Database_File).Text]);
-        if Engine.Sync_Get_And_Clean_Sequence_Table(Queue_Table_) then
+        { P0.5: after an unclean shutdown the stored sequence table may still list rows
+          whose blocks the recovered space map no longer owns; they come back as phantom
+          rows that fail their own checksum. The block scan always agrees with the map,
+          so it is the authority whenever the previous session did not end cleanly. }
+        if Engine.CoreSpace.Fault_Shutdown then
+            seq_ok := Engine.Sync_Rebuild_And_Get_Sequence_Table(Queue_Table_)
+        else
+            seq_ok := Engine.Sync_Get_And_Clean_Sequence_Table(Queue_Table_);
+        if seq_ok then
           begin
             DoStatus('"%s" compute sequence space', [umlGetFileName(Database_File).Text]);
-            if Engine.Sync_Get_ID_Size_From_Sequence_Table(Queue_Table_, ID_Size_Buffer) then
+            id_ok := Engine.Sync_Get_ID_Size_From_Sequence_Table(Queue_Table_, ID_Size_Buffer);
+            DoStatus('"%s" sequence ids=%s sizeok=%s', [umlGetFileName(Database_File).Text, IntToStr(length(Queue_Table_)), umlBoolToStr(id_ok).Text]);
+            if id_ok then
               begin
                 for i := Low(Queue_Table_) to high(Queue_Table_) do
                     Add(Data_Class, Queue_Table_[i], ID_Size_Buffer[i]);
@@ -3916,6 +4168,7 @@ begin
             DoStatus('"%s" load external header data %s', [umlGetFileName(Database_File).Text, umlSizeToStr(External_Header_Data.Size).Text]);
           end;
         DoStatus('"%s" open done.', [umlGetFileName(Database_File).Text]);
+        Build_Outcome := TZDB2_Build_Outcome.boOpened;
       end
     else
       begin
@@ -3926,25 +4179,56 @@ begin
             DoStatus('Execute Automated Backup Restore for "%s"', [Database_File.Text]);
             if Revert_Backup(True, False) then
               begin
+                Build_Outcome := TZDB2_Build_Outcome.boRestoredFromBackup;
                 Build(Data_Class);
                 exit;
               end;
           end;
+        { P0.5: the old policy deleted the file here and rebuilt an empty database,
+          which turned corruption into "the database is empty" for every caller. The
+          damage is now preserved instead: the file is moved aside for a later
+          repair, and Build_Error is left set so the caller has to deal with it. }
         if Password_Error_Or_Fault_Shutdown_Remove_Database then
           begin
-            DoStatus('automation restore: a data error occurred and the system has removed the database: %s', [Database_File.Text]);
-            umlDeleteFile(Database_File);
-            Build(Data_Class);
-            exit;
-          end;
+            if Quarantine_Corrupt_Database then
+              begin
+                Quarantined_To := Database_File.Text + '.damaged';
+                DoStatus('automation restore: database could not be opened, damaged copy kept as %s: %s',
+                  [Quarantined_To.Text, Database_File.Text]);
+                if umlFileExists(Quarantined_To) then
+                    umlDeleteFile(Quarantined_To);
+                if not umlRenameFile(Database_File, Quarantined_To) then
+                    DoStatus('automation restore: could not move the damaged database aside: %s', [Database_File.Text]);
+              end
+            else
+              begin
+                DoStatus('automation restore: a data error occurred and the system has removed the database: %s', [Database_File.Text]);
+                umlDeleteFile(Database_File);
+              end;
+            Build_Outcome := TZDB2_Build_Outcome.boQuarantined;
+          end
+        else
+            Build_Outcome := TZDB2_Build_Outcome.boRemovedLegacy;
+        Build_Error := 'database could not be opened (damaged or wrong password): ' + Database_File.Text;
         DoStatus('"%s" password error or data corruption.', [Database_File.Text]);
       end;
   except
+    on E: Exception do
+      begin
+        Build_Error := E.Message;
+        if Build_Outcome = TZDB2_Build_Outcome.boNone then
+            Build_Outcome := TZDB2_Build_Outcome.boQuarantined;
+      end;
   end;
 
   if Engine = nil then
       disposeObjectAndNil(Stream);
   Last_Build_Class := Data_Class;
+
+  { P0.5: raise here, outside the try above - inside it the handler would swallow the
+    exception and the caller would again see an engine-less "empty" database. }
+  if (Engine = nil) and (Build_Error <> '') and Raise_On_Build_Error then
+      raise EZDB2_Data_Error.CreateFmt('%s (outcome: %d)', [Build_Error.Text, Ord(Build_Outcome)]);
 end;
 
 procedure TZDB2_Th_Engine.Rebuild_Sequence_Data_Pool(Data_Class: TZDB2_Th_Engine_Data_Class);
@@ -3988,7 +4272,13 @@ begin
         repeat
           if __repeat__.Queue^.Data <> nil then
             begin
-              if __repeat__.Queue^.Data.Can_Load then
+              { P0.5b: an id is only real once its payload has reached the file.
+                A freshly appended row owns its FID the moment the caller enqueues it,
+                while the block write may still be sitting in the queue. Listing such
+                an id publishes a row that a kill can never satisfy - the "ghost row"
+                (rows=N, bad=64). First_Operation_Ready only turns true after the first
+                successful load *or save*, so it is exactly the "payload is durable" flag. }
+              if __repeat__.Queue^.Data.Can_Load and __repeat__.Queue^.Data.First_Operation_Ready then
                 begin
                   Sequence_Table[i] := __repeat__.Queue^.Data.FID;
                   tmp.Add(__repeat__.Queue^.Data);
@@ -4009,6 +4299,33 @@ begin
 end;
 
 procedure TZDB2_Th_Engine.Flush(WaitQueue_: Boolean);
+var
+  nop: Integer;
+  spin: Integer;
+
+  { Block until every command already in the queue has been executed, not merely
+    taken off it. QueueNum drops when the worker pops a command, so waiting on it
+    returns while the last row write is still running - and the sequence table
+    posted below asks First_Operation_Ready, which only turns true once the
+    payload is on the file. That is how the row a caller had just inserted went
+    missing after a reopen (macOS, and only timing kept Windows clear of it). The
+    worker runs commands in order, so a NOP posted here runs after all of them;
+    it is a real barrier. The spin cap turns a wedged queue into a stale header
+    instead of a hang. }
+  procedure Drain;
+  begin
+    nop := 0;
+    Engine.Async_NOP(nop);
+    spin := 0;
+    while nop > 0 do
+      begin
+        TCompute.Sleep(1);
+        Inc(spin);
+        if spin > 60000 then
+            break;
+      end;
+  end;
+
 begin
   if Engine = nil then
       exit;
@@ -4020,10 +4337,7 @@ begin
       exit;
 
   if WaitQueue_ then
-    begin
-      while Engine.QueueNum > 0 do // wait queue
-          TCompute.Sleep(1);
-    end;
+      Drain;
 
   // check Modification
   if Engine.QueueNum = 0 then
@@ -4039,8 +4353,7 @@ begin
       Engine.Async_INC(FFlush_Total_Run_Num);
 
       if WaitQueue_ then
-        while Engine.QueueNum > 0 do
-            TCompute.Sleep(1);
+          Drain;
     end;
 end;
 
@@ -4121,12 +4434,16 @@ begin
       Data_Instance.Update_Owner_ID_Pool(-1, Data_Instance.FID);
 
       // check physics space
-      if (Limit_Max_Physics_Space > 0) and (Engine.CoreSpace_Size >= Limit_Max_Physics_Space) and (FRolling_Activted_Num <= 0) then
-        begin
-          if FLimit_Physics_Space_Is_Running then
-              exit;
+      { Rolling trim: one task at a time. This must not leave Add early - the data
+        object has already been linked into the marshal and the engine pool above,
+        and the caller still needs the result plus Do_Add_Data. Leaving early put
+        a half registered object into the database and the write thread then
+        dereferenced the nil result (access violation at 00000000) whenever a trim
+        happened to be running. Skipping the launch is all that is needed. }
+      if Rolling_Mode and (Limit_Max_Physics_Space > 0) and
+        (Engine.CoreSpace_Size >= Limit_Max_Physics_Space) and (FRolling_Activted_Num <= 0) and
+        (not FLimit_Physics_Space_Is_Running) then
           TCompute.RunM_NP(Do_Limit_Physics_Space, @FLimit_Physics_Space_Is_Running, nil);
-        end;
     end;
   Result := Data_Instance;
   Owner.Do_Add_Data(Data_Instance);
@@ -4183,6 +4500,7 @@ constructor TZDB2_Th_Engine_Pool.Create;
 begin
   inherited Create;
   FLast_Minimize_Size_Engine := nil;
+  FSequential_Index := 0;
 end;
 
 procedure TZDB2_Th_Engine_Pool.DoFree(var Data: TZDB2_Th_Engine);
@@ -4242,6 +4560,127 @@ begin
     end;
 end;
 
+{ Both readers below sit on the write path, which runs for every data object, so
+  they stay lock free: the engine list is fixed once the database is open, and a
+  stale size read only means one row lands in the previous file. }
+function TZDB2_Th_Engine_Pool.Get_Address_Mode: TZDB2_Address_Mode;
+begin
+  Result := amSequential;
+  if num > 0 then
+    if First <> nil then
+        Result := First^.Data.Address_Mode;
+end;
+
+function TZDB2_Th_Engine_Pool.Get_Fill_Limit: Int64;
+begin
+  Result := 0;
+  if num > 0 then
+    if First <> nil then
+        Result := First^.Data.Limit_Max_Physics_Space;
+end;
+
+{ Fill one file before touching the next. The only difference from
+  Get_Minimize_Size_Engine is which engine wins: that one compares sizes and
+  spreads, this one takes the first file that still has room and keeps it hot until
+  the cap. Is_Overflow already carries the cap (it allows a ten percent overshoot),
+  so no size arithmetic is repeated here. }
+function TZDB2_Th_Engine_Pool.Get_Rolling_Mode: Boolean;
+begin
+  Result := False;
+  if num > 0 then
+    if First <> nil then
+        Result := First^.Data.Rolling_Mode;
+end;
+
+function TZDB2_Th_Engine_Pool.Get_File_Limit: Integer;
+begin
+  Result := 0;
+  if num > 0 then
+    if First <> nil then
+        Result := First^.Data.File_Limit;
+end;
+
+{ Fills one database file at a time. FSequential_Index is the position inside the
+  set of files this database may use (File_Limit, 0 means all of them), which is
+  what keeps the scan inside the allowed set even when the cursor would otherwise
+  walk into files the user reserved.
+
+  The rule, straight from the storage model:
+  - the current file is used while it still has room (Is_Overflow is false);
+  - when it is full the next file in the set takes over;
+  - when every file is full the cursor rotates to the next one, and that file's
+    own limit thread (Do_Limit_Physics_Space) drops its oldest rows when
+    Rolling_Mode is on. With Rolling_Mode off the rotation still happens, but
+    nothing is deleted, so the files simply continue past their cap. }
+function TZDB2_Th_Engine_Pool.Get_Sequential_Engine: TZDB2_Th_Engine;
+var
+  Eng_: PQueueStruct;
+  Lap, Idx, k, Walk: Integer;
+  Pick: PQueueStruct;
+begin
+  Result := nil;
+  if num = 0 then
+      exit;
+  Lock;
+  try
+    Lap := Get_File_Limit;
+    if (Lap <= 0) or (Lap > num) then
+        Lap := num;
+    if FSequential_Index < 0 then
+        FSequential_Index := 0;
+    if FSequential_Index >= Lap then
+        FSequential_Index := 0;
+
+    { Start at the current file and look for one with room. Starting here, not at
+      file one, is what keeps a filled file from being chosen again. }
+    for k := 0 to Lap - 1 do
+      begin
+        Idx := (FSequential_Index + k) mod Lap;
+        Pick := nil;
+        with Repeat_ do
+          begin
+            Walk := 0;
+            repeat
+              if Walk = Idx then
+                begin
+                  Pick := Queue;
+                  break;
+                end;
+              inc(Walk);
+            until not Next;
+          end;
+        if (Pick <> nil) and (Pick^.Data <> nil) and
+          (not Pick^.Data.Engine.Is_OnlyRead) and (not Pick^.Data.Is_Overflow) then
+          begin
+            FSequential_Index := Idx;
+            Result := Pick^.Data;
+            exit;
+          end;
+      end;
+
+    { Every file is at its cap: hand out the current one and move the cursor on,
+      so the ring keeps turning instead of hammering a single file. }
+    Idx := FSequential_Index mod Lap;
+    Pick := nil;
+    with Repeat_ do
+      begin
+        Walk := 0;
+        repeat
+          if Walk = Idx then
+            begin
+              Pick := Queue;
+              break;
+            end;
+          inc(Walk);
+        until not Next;
+      end;
+    FSequential_Index := (Idx + 1) mod Lap;
+    if (Pick <> nil) and (Pick^.Data <> nil) and (not Pick^.Data.Engine.Is_OnlyRead) then
+        Result := Pick^.Data;
+  finally
+    UnLock;
+  end;
+end;
 function TZDB2_Th_Engine_Pool.Get_Minimize_Workload_Engine: TZDB2_Th_Engine;
 var
   Eng_: PQueueStruct;
@@ -4296,7 +4735,7 @@ begin
     begin
       FLoad_Processor.IO_Thread_Task_Num.UnLock(FLoad_Processor.IO_Thread_Task_Num.LockP^ - 1);
       FLoad_Processor.Error_Num.UnLock(FLoad_Processor.Error_Num.LockP^ + 1);
-      DelayFreeObj(1.0, Self);
+      ZDB2_Delay_Free_Object(Self, 500);
     end;
 end;
 
@@ -4520,7 +4959,7 @@ begin
     begin
       FLoad_Processor.IO_Thread_Task_Num.UnLock(FLoad_Processor.IO_Thread_Task_Num.LockP^ - 1);
       FLoad_Processor.Error_Num.UnLock(FLoad_Processor.Error_Num.LockP^ + 1);
-      DelayFreeObj(1.0, Self);
+      ZDB2_Delay_Free_Object(Self, 500);
     end;
 end;
 
@@ -4746,7 +5185,7 @@ begin
     begin
       FLoad_Processor.IO_Thread_Task_Num.UnLock(FLoad_Processor.IO_Thread_Task_Num.LockP^ - 1);
       FLoad_Processor.Error_Num.UnLock(FLoad_Processor.Error_Num.LockP^ + 1);
-      DelayFreeObj(1.0, Self);
+      ZDB2_Delay_Free_Object(Self, 500);
     end;
 end;
 
@@ -5049,10 +5488,20 @@ begin
 end;
 
 destructor TZDB2_Th_Engine_Marshal.Destroy;
+var
+  Pool: TZDB2_Th_Engine_Pool;
 begin
   try
     // stop all copy task.
     Stop_Copy;
+    // A backup or long loop task can still be running when the database is
+    // closed. It reaches back into Data_Link_Recycle_Tool, Data_Marshal and the
+    // engine pools through Check_Recycle_Pool, so freeing those pools here
+    // dereferences a nil field from the worker thread (seen as a SIGSEGV in
+    // GET_CRITICAL__ on aarch64). Wait for the tasks while the pools are still
+    // alive, exactly like the engine destructor waits for its rolling task.
+    Wait_Busy_Task;
+    Wait_Long_Loop(True);
     // flush now.
     Flush(True);
     // temp data swap technology
@@ -5108,8 +5557,12 @@ begin
       Data_Marshal.UnLock;
     except
     end;
-    // free pool
-    disposeObjectAndNil(Engine_Pool);
+    // free pool. Detach the field first: the pool destructor frees its engines,
+    // and each engine destructor must not try to remove itself from a list that
+    // is already being cleared.
+    Pool := Engine_Pool;
+    Engine_Pool := nil;
+    DisposeObject(Pool);
     disposeObjectAndNil(Data_Marshal);
     // free data instance
     if Instance_Recycle_Tool.num > 0 then
@@ -5125,7 +5578,8 @@ begin
     disposeObjectAndNil(FCritical);
   except
   end;
-  Th_Engine_Marshal_Pool__.Remove_P(Pool_Ptr);
+  if (Pool_Ptr <> nil) and (Th_Engine_Marshal_Pool__ <> nil) then
+      Th_Engine_Marshal_Pool__.Remove_P(Pool_Ptr);
   inherited Destroy;
 end;
 
@@ -5156,18 +5610,40 @@ begin
 end;
 
 procedure TZDB2_Th_Engine_Marshal.Build();
+var
+  err: U_String;
+  failed: Integer;
 begin
   if Engine_Pool.num > 0 then
     begin
       Lock;
       try
+        err := '';
+        failed := 0;
         with Engine_Pool.Repeat_ do
           repeat
-              Queue^.Data.Build(Current_Data_Class);
+            { P0.5: one damaged database must neither abort the rest of the pool nor be
+              reported as an empty database - collect the failures and report them. }
+            try
+                Queue^.Data.Build(Current_Data_Class);
+            except
+              on e: Exception do
+                begin
+                  Inc(failed);
+                  err := err + e.Message + ' ';
+                end;
+            end;
+            if Queue^.Data.Engine = nil then
+              begin
+                Inc(failed);
+                err := err + 'engine not opened: ' + Queue^.Data.Database_File.Text + ' ';
+              end;
           until not Next;
-      except
+      finally
+        UnLock;
       end;
-      UnLock;
+      if failed > 0 then
+          raise EZDB2_Data_Error.Create(err.Text);
     end;
 end;
 
@@ -5346,7 +5822,10 @@ var
 begin
   Result := nil;
   try
-    Eng_ := Engine_Pool.Get_Minimize_Size_Engine;
+    if (Engine_Pool.Get_Address_Mode = amSequential) and (Engine_Pool.Get_Fill_Limit > 0) then
+        Eng_ := Engine_Pool.Get_Sequential_Engine()
+    else
+        Eng_ := Engine_Pool.Get_Minimize_Size_Engine;
     if Eng_ <> nil then
         Result := Eng_.Add(Current_Data_Class);
   except
@@ -5395,7 +5874,7 @@ end;
 procedure TZDB2_Th_Engine_Marshal.Check_Recycle_Pool;
 begin
   Lock;
-  if (FLong_Loop_Num <= 0) then
+  if (FLong_Loop_Num <= 0) and (Data_Link_Recycle_Tool <> nil) then
     begin
       AtomInc(FLong_Loop_Num);
 
@@ -7024,4 +7503,6 @@ disposeObjectAndNil(Static_Copy_Instance_Pool__);
 disposeObjectAndNil(Dynamic_Copy_Instance_Pool__);
 
 end.
- 
+
+
+

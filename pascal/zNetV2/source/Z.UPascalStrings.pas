@@ -1,4 +1,4 @@
-﻿(*
+(*
 MIT License
 
 Copyright (c) 2026 by.LaoZhang qq600585
@@ -366,11 +366,28 @@ type
       * @return lower‑case USystemString.
     }
     function LowerText: USystemString;
+    property ToLower: USystemString read LowerText;
 
     { * Returns an upper‑case copy (using SysUtils).
       * @return upper‑case USystemString.
     }
     function UpperText: USystemString;
+    property ToUpper: USystemString read UpperText;
+
+    { * ShortText
+      * Returns a shortened representation of the string.
+      *
+      * When the string length L exceeds MaxL and MaxL is greater than
+      * LL_ + RL_, the result is formed by taking the first LL_ characters,
+      * adding ' ... ', and then appending the last RL_ characters.
+      * Otherwise, the original string is returned unchanged.
+      *
+      * @param MaxL  Maximum length threshold for truncation.
+      * @param LL_   Number of characters to keep from the left side.
+      * @param RL_   Number of characters to keep from the right side.
+      * @return      The shortened string, or the original string.
+    }
+    function ShortText(MaxL, LL_, RL_: Integer): TUPascalString;
 
     // ----- Inversion (reverse) --------------------------------------------
 
@@ -386,6 +403,17 @@ type
       * @return new string with trimmed ends.
     }
     function TrimChar(const Chars: TUPascalString): TUPascalString;
+    { * Removes all leading characters that belong to the given set.
+      * @param Chars set of characters to trim from the beginning.
+      * @return new string with leading characters removed.
+    }
+    function TrimLeftChar(const Chars: TUPascalString): TUPascalString;
+
+    { * Removes all trailing characters that belong to the given set.
+      * @param Chars set of characters to trim from the end.
+      * @return new string with trailing characters removed.
+    }
+    function TrimRightChar(const Chars: TUPascalString): TUPascalString;
 
     { * Removes all characters that belong to a set (explicit or category).
       * @param Chars set of characters to delete (as TUPascalString or TUOrdChars).
@@ -411,7 +439,6 @@ type
     }
     function BuildAnsiChar(var siz: Integer): Pointer; overload;
     function BuildAnsiChar: Pointer; overload;
-    function BuildAnsiChar(autofree: Boolean): Pointer; overload;
 
     { * Fills the string from a null‑terminated ANSI buffer.
       * @param p pointer to the buffer.
@@ -442,7 +469,6 @@ type
     }
     function BuildWideChar(var siz: Integer): Pointer; overload;
     function BuildWideChar: Pointer; overload;
-    function BuildWideChar(autofree: Boolean): Pointer; overload;
 
     { * Fills the string from a null‑terminated WideChar buffer.
       * @param p pointer to the buffer.
@@ -466,7 +492,6 @@ type
 
     function BuildUTF8AnsiChar(var siz: Integer): Pointer; overload; // Allocates a null-terminated UTF‑8 buffer; returns pointer and sets siz to allocated size (caller must free unless autofree used).
     function BuildUTF8AnsiChar: Pointer; overload; // Allocates a null-terminated UTF‑8 buffer; returns pointer (caller must free unless autofree used).
-    function BuildUTF8AnsiChar(autofree: Boolean): Pointer; overload; // Allocates a null-terminated UTF‑8 buffer; if autofree=True, the buffer is automatically freed after 60 seconds via Z.Notify.
     procedure ReadUTF8AnsiChar(p: Pointer; MaxSiz: NativeInt); overload; // Reads a null-terminated UTF‑8 buffer up to MaxSiz bytes into the string; stops at null terminator or MaxSiz.
     procedure ReadUTF8AnsiChar(p: Pointer); overload; // Reads a null-terminated UTF‑8 buffer into the string; stops at null terminator.
     class function ReadUTF8AnsiCharTo(p: Pointer; MaxSiz: NativeInt): TUPascalString; overload; static; // Creates a TUPascalString from a null-terminated UTF‑8 buffer up to MaxSiz bytes.
@@ -689,9 +714,15 @@ const
   UFirstCharPos = 1;
 {$ENDIF FirstCharInZero}
 
+// Byte exact conversions between TPascalString and TUPascalString.  Delphi only
+// applies conversion operators that are declared inside the destination type, so
+// a plain assignment across the two string types does not compile there; these
+// helpers copy the UTF-8 bytes and therefore behave identically in both compilers.
+function P_From_U(const s: TUPascalString): TPascalString;
+function U_From_P(const s: TPascalString): TUPascalString;
 implementation
 
-uses SysUtils, Variants, Z.Notify;
+uses SysUtils, Variants;
 
 { *****************************************************************************
   * Internal helper routines for efficient concatenation of character arrays
@@ -1628,14 +1659,34 @@ begin
   Result.Bytes := c.Bytes;
 end;
 
+// Convert a wide PascalString into its UTF-8 byte form, tagged as CP_UTF8.
+// This is the single definition of "the byte-string form of a TUPascalString"
+// for FPC, used by the two byte-string conversion operators below.
+function U_To_UTF8_SystemString(const s: TUPascalString): SystemString;
+var
+  b: TBytes;
+begin
+  b := s.Bytes;
+  SetLength(Result, Length(b));
+  if Length(b) > 0 then
+      CopyPtr(@b[0], @Result[1], Length(b));
+  if Length(Result) > 0 then
+      SetCodePage(RawByteString(Result), CP_UTF8, False);
+end;
+
 operator := (const s: TUPascalString)r: AnsiString;
 begin
-  r := s.Text;
+  // The byte form of a TUPascalString is its UTF-8 encoding: every dictionary,
+  // corpus file and hash-table key in this library is stored that way.  A plain
+  // "r := s.Text" would encode with DefaultSystemCodePage (CP936 on a Chinese
+  // Windows), so a THashList lookup driven by a wide string never matched its
+  // UTF-8 key - S2T/PYDict/WordPart/bigWord lookups all silently missed.
+  r := U_To_UTF8_SystemString(s);
 end;
 
 operator := (const s: TUPascalString)r: RawByteString;
 begin
-  r := s.Text;
+  r := U_To_UTF8_SystemString(s);
 end;
 
 operator := (const s: TUPascalString)r: UnicodeString;
@@ -2365,6 +2416,13 @@ begin
   Result := UpperCase(Text);
 end;
 
+function TUPascalString.ShortText(MaxL, LL_, RL_: Integer): TUPascalString;
+begin
+  if (L > MaxL) and (MaxL > (LL_ + RL_)) then
+      Result.Text := GetString(1, LL_).Text + ' ... ' + GetString(L - RL_, L).Text
+  else Result := Self;
+end;
+
 function TUPascalString.Invert: TUPascalString;
 // Reverse the string.
 var i, j: Integer;
@@ -2411,6 +2469,42 @@ begin
           Result := GetString(bp, EP + 1);
         end;
     end;
+end;
+
+function TUPascalString.TrimLeftChar(const Chars: TUPascalString): TUPascalString;
+var
+  L_, bp: Integer;
+begin
+  L_ := Len;
+  if L_ = 0 then
+      Exit('');
+
+  bp := 1;
+  while (bp <= L_) and CharIn(GetChars(bp), @Chars) do
+      inc(bp);
+
+  if bp > L_ then
+      Result := ''
+  else
+      Result := GetString(bp, L_ + 1);
+end;
+
+function TUPascalString.TrimRightChar(const Chars: TUPascalString): TUPascalString;
+var
+  L_, EP: Integer;
+begin
+  L_ := Len;
+  if L_ = 0 then
+      Exit('');
+
+  EP := L_;
+  while (EP >= 1) and CharIn(GetChars(EP), @Chars) do
+      dec(EP);
+
+  if EP < 1 then
+      Result := ''
+  else
+      Result := GetString(1, EP + 1);
 end;
 
 function TUPascalString.DeleteChar(const Chars: TUPascalString): TUPascalString;
@@ -2496,12 +2590,6 @@ begin
   Result := BuildAnsiChar(siz);
 end;
 
-function TUPascalString.BuildAnsiChar(autofree: Boolean): Pointer;
-begin
-  Result := BuildAnsiChar();
-  Z.Notify.DelayFreeMemory(60.0, Result);
-end;
-
 procedure TUPascalString.ReadAnsiChar(p: Pointer; MaxSiz: NativeInt);
 // Read null‑terminated ANSI buffer into string.
 var n: NativeInt; buff_: TBytes;
@@ -2573,12 +2661,6 @@ begin
   Result := BuildWideChar(siz);
 end;
 
-function TUPascalString.BuildWideChar(autofree: Boolean): Pointer;
-begin
-  Result := BuildWideChar();
-  Z.Notify.DelayFreeMemory(60.0, Result);
-end;
-
 procedure TUPascalString.ReadWideChar(p: Pointer; MaxSiz: NativeInt);
 // Read null‑terminated WideChar buffer.
 var n: NativeInt;
@@ -2648,12 +2730,6 @@ var
   siz: Integer;
 begin
   Result := BuildUTF8AnsiChar(siz);
-end;
-
-function TUPascalString.BuildUTF8AnsiChar(autofree: Boolean): Pointer;
-begin
-  Result := BuildUTF8AnsiChar();
-  Z.Notify.DelayFreeMemory(60.0, Result);
 end;
 
 procedure TUPascalString.ReadUTF8AnsiChar(p: Pointer; MaxSiz: NativeInt);
@@ -2779,5 +2855,16 @@ begin
   SetLength(UTF8_Buff, 0);
 end;
 
+
+// Byte exact bridge helpers (see the interface comment).  Both sides store UTF-8
+// bytes, so the copy is lossless and needs no code page handling.
+function P_From_U(const s: TUPascalString): TPascalString;
+begin
+  Result.Bytes := s.Bytes;
+end;
+
+function U_From_P(const s: TPascalString): TUPascalString;
+begin
+  Result.Bytes := s.Bytes;
+end;
 end.
- 

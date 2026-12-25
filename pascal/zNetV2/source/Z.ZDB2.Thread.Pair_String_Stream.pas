@@ -99,8 +99,8 @@ type
   // Data item representing a single string-keyed fragment stored in the ZDB2 engine.
   TZDB2_Pair_String_Stream_Data = class(TZDB2_Th_Engine_Data)
   public
-    Owner_String_Fragment_Tool: TZDB2_Pair_String_Stream_Tool; // Back-reference to the owning tool ¨C set by Extract_String_Pool or Set_String_Fragment.
-    String_Fragment_Pool_Ptr: TZDB2_Pair_String_Stream_Pool__.PPair_Pool_Value__; // Pointer to this item's entry in the string pool ¨C set by Do_Th_Data_Loaded or Set_String_Fragment.
+    Owner_String_Fragment_Tool: TZDB2_Pair_String_Stream_Tool; // Back-reference to the owning tool ï¿½C set by Extract_String_Pool or Set_String_Fragment.
+    String_Fragment_Pool_Ptr: TZDB2_Pair_String_Stream_Pool__.PPair_Pool_Value__; // Pointer to this item's entry in the string pool ï¿½C set by Do_Th_Data_Loaded or Set_String_Fragment.
     constructor Create(); override;
     destructor Destroy; override; // Removes itself from the string pool on destruction.
   end;
@@ -108,10 +108,10 @@ type
   // Main tool class for string-keyed fragment storage.
   TZDB2_Pair_String_Stream_Tool = class(TCore_Object_Intermediate)
   private
-    procedure Do_Th_Data_Loaded(Sender: TZDB2_Th_Engine_Data; IO_: TMS64); // Internal callback for parallel extraction ¨C links each loaded data to the string pool.
+    procedure Do_Th_Data_Loaded(Sender: TZDB2_Th_Engine_Data; IO_: TMS64); // Internal callback for parallel extraction ï¿½C links each loaded data to the string pool.
   public
-    ZDB2_Marshal: TZDB2_Th_Engine_Marshal; // Underlying thread engine marshal ¨C created by constructor.
-    String_Pool: TZDB2_Pair_String_Stream_Pool; // Thread-safe string-to-data hash pool ¨C created by constructor.
+    ZDB2_Marshal: TZDB2_Th_Engine_Marshal; // Underlying thread engine marshal ï¿½C created by constructor.
+    String_Pool: TZDB2_Pair_String_Stream_Pool; // Thread-safe string-to-data hash pool ï¿½C created by constructor.
 
     constructor Create(hash_size_: Integer); // Creates the tool with a given hash pool size.
     destructor Destroy; override;
@@ -139,7 +139,7 @@ type
     // Check if a fragment with the given key exists.
     function Exists_String_Fragment(Key_: SystemString): Boolean;
 
-    // Asynchronous read operations (C, M, P callbacks) ¨C read fragment into a stream or memory buffer.
+    // Asynchronous read operations (C, M, P callbacks) ï¿½C read fragment into a stream or memory buffer.
     procedure Async_Get_String_Fragment_C(Key_: SystemString; Source: TMS64; OnResult: TOn_Stream_And_State_Event_C); overload;
     procedure Async_Get_String_Fragment_M(Key_: SystemString; Source: TMS64; OnResult: TOn_Stream_And_State_Event_M); overload;
     procedure Async_Get_String_Fragment_P(Key_: SystemString; Source: TMS64; OnResult: TOn_Stream_And_State_Event_P); overload;
@@ -155,7 +155,7 @@ type
 
     // Check and clean recycle pools (frees unreferenced data instances).
     procedure Check_Recycle_Pool;
-    // Progress maintenance ¨C returns True if any engine progressed.
+    // Progress maintenance ï¿½C returns True if any engine progressed.
     function Progress: Boolean;
 
     // Backup all engines, keeping Reserve_ copies.
@@ -622,4 +622,3 @@ begin
 end;
 
 end.
- 

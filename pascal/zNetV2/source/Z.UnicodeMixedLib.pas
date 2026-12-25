@@ -1,4 +1,4 @@
-﻿(*
+(*
 MIT License
 
 Copyright (c) 2026 by.LaoZhang qq600585
@@ -85,7 +85,7 @@ uses
   Z.FPC.GenericList,
 {$IFDEF MSWINDOWS} Windows, {$ENDIF MSWINDOWS}
 {$ELSE FPC}
-{$IFDEF MSWINDOWS} Windows, {$ENDIF MSWINDOWS}
+  {$IFDEF MSWINDOWS} Winapi.Windows, {$ENDIF MSWINDOWS}
   System.IOUtils,
 {$ENDIF FPC}
   SysUtils, Types, Math, Variants,
@@ -409,6 +409,9 @@ function umlFileCreate(const FileName: TPascalString; var IOHnd: TIOHnd): Boolea
 function umlFileOpen(const FileName: TPascalString; var IOHnd: TIOHnd; OnlyRead_: Boolean): Boolean; { Open an existing file on disk, optionally read-only. }
 function umlFileClose(var IOHnd: TIOHnd): Boolean; { Close the I/O handle and free the underlying stream if AutoFree is True. }
 function umlFileUpdate(var IOHnd: TIOHnd): Boolean; { Flush any pending writes and update the handle's Size and Position. }
+function umlStreamSyncHardware(stream: TCore_Stream): Boolean; { Push written data to the physical device (fpfsync / FlushFileBuffers). }
+function umlFileSyncHardware(const FileName_: SystemString): Boolean; { Same, for a file that is already closed. }
+var umlSyncHardware_Calls: Int64; { diagnostic: how many hardware syncs this process issued }
 function umlFileTest(var IOHnd: TIOHnd): Boolean; { Test if the handle is open and valid. }
 procedure umlResetPrepareRead(var IOHnd: TIOHnd); { Reset the read cache for the handle. }
 function umlFilePrepareRead(var IOHnd: TIOHnd; Size: Int64; var buff): Boolean; { Prepare to read Size bytes into buff, using read-ahead cache if possible. Returns True on success. }
@@ -472,12 +475,12 @@ procedure umlGetSplitArray(const sour: TPascalString; var dest: U_StringArray; c
 function ArrayStringToText(var ary: TArrayPascalString; const splitC: TPascalString): TPascalString; { Convert an array of TPascalString to a single string with splitC as separator. }
 function umlStringsToSplitText(lst: TCore_Strings; const splitC: TPascalString): TPascalString; overload; { Convert a TCore_Strings list to a delimited string. }
 function umlStringsToSplitText(lst: TListPascalString; const splitC: TPascalString): TPascalString; overload; { Convert a TListPascalString list to a delimited string. }
-function umlGetFirstStr_Discontinuity(const sVal, trim_s: TPascalString): TPascalString; { Get the first token, skipping leading delimiters (discontinuity version). }
-function umlDeleteFirstStr_Discontinuity(const sVal, trim_s: TPascalString): TPascalString; { Delete the first token (discontinuity version). }
-function umlGetLastStr_Discontinuity(const sVal, trim_s: TPascalString): TPascalString; { Get the last token (discontinuity version). }
-function umlDeleteLastStr_Discontinuity(const sVal, trim_s: TPascalString): TPascalString; { Delete the last token (discontinuity version). }
-function umlGetIndexStrCount_Discontinuity(const sVal, trim_s: TPascalString): Integer; { Count tokens (discontinuity version). }
-function umlGetIndexStr_Discontinuity(const sVal: TPascalString; trim_s: TPascalString; index: Integer): TPascalString; { Get index-th token (discontinuity version). }
+function umlGetFirstStr___(const sVal, trim_s: TPascalString): TPascalString; { Get the first token, skipping leading delimiters (discontinuity version). }
+function umlDeleteFirstStr___(const sVal, trim_s: TPascalString): TPascalString; { Delete the first token (discontinuity version). }
+function umlGetLastStr___(const sVal, trim_s: TPascalString): TPascalString; { Get the last token (discontinuity version). }
+function umlDeleteLastStr___(const sVal, trim_s: TPascalString): TPascalString; { Delete the last token (discontinuity version). }
+function umlGetIndexStrCount___(const sVal, trim_s: TPascalString): Integer; { Count tokens (discontinuity version). }
+function umlGetIndexStr___(const sVal: TPascalString; trim_s: TPascalString; index: Integer): TPascalString; { Get index-th token (discontinuity version). }
 function umlGetFirstTextPos(const S: TPascalString; const TextArry: TArrayPascalString; var OutText: TPascalString): Integer; { Find the first occurrence of any text in TextArry within S, and output the matched text. Returns position (1-based). }
 function umlDeleteText(const sour: TPascalString; const bToken, eToken: TArrayPascalString; ANeedBegin, ANeedEnd: Boolean): TPascalString; { Delete text between matching begin/end tokens (bToken/eToken). }
 function umlGetTextContent(const sour: TPascalString; const bToken, eToken: TArrayPascalString): TPascalString; { Extract text between begin/end tokens. }
@@ -581,7 +584,6 @@ type
 {$ELSE FPC}
   TOnBatchProc = reference to procedure(bPos, ePos: Integer; sour, dest: PPascalString; var Accept: Boolean);
 {$ENDIF FPC}
-
   { TOnBatchProc – callback for batch replacement, invoked for each match. Parameters: bPos, ePos (source positions), sour, dest (pointers to the matched pattern and its replacement), and Accept (can be used to abort). }
 function umlBuildBatch(L: THashStringList): TArrayBatch; overload; { Build a batch array from a THashStringList (key->value). }
 function umlBuildBatch(L: THashVariantList): TArrayBatch; overload; { Build a batch array from a THashVariantList (key->value). }
@@ -690,16 +692,18 @@ function umlBase64Encode(InBuffer: PByte; InSize: Integer; OutBuffer: PByte; var
 function umlBase64Decode(InBuffer: PByte; InSize: Integer; OutBuffer: PByte; var OutSize: Integer; LiberalMode: Boolean): Integer; { High-level Base64 decode with liberal mode (ignore invalid chars). }
 procedure umlBase64EncodeBytes(var sour, dest: TBytes); overload; { Base64 encode a TBytes array to another TBytes. }
 procedure umlBase64DecodeBytes(var sour, dest: TBytes); overload; { Base64 decode a TBytes array to another TBytes. }
+
 procedure umlBase64EncodeBytes(var sour: TBytes; var dest: TPascalString); overload; { Base64 encode a TBytes array to a TPascalString. }
 procedure umlBase64DecodeBytes(const sour: TPascalString; var dest: TBytes); overload; { Base64 decode a TPascalString to a TBytes. }
 procedure umlDecodeLineBASE64(const buffer: TPascalString; var output: TPascalString); overload; { Decode a Base64 string and store result in output TPascalString. }
 procedure umlEncodeLineBASE64(const buffer: TPascalString; var output: TPascalString); overload; { Encode a TPascalString to Base64. }
 function umlDecodeLineBASE64(const buffer: TPascalString): TPascalString; overload; { Return decoded Base64 string as TPascalString. }
 function umlEncodeLineBASE64(const buffer: TPascalString): TPascalString; overload; { Return encoded Base64 string. }
-procedure umlDecodeStreamBASE64(const buffer: TPascalString; output: TCore_Stream); { Decode Base64 from a TPascalString and write decoded bytes to a stream. }
-procedure umlEncodeStreamBASE64(buffer: TCore_Stream; var output: TPascalString); { Encode a stream's content to Base64 and return as a string. }
-function umlDivisionBase64Text(const buffer: TPascalString; width: Integer; DivisionAsPascalString: Boolean): TPascalString; { Format a Base64 string with line breaks at specified width, optionally as Pascal string literal. }
-function umlTestBase64(const text: TPascalString): Boolean; { Test if a string appears to be valid Base64 (can decode without error). }
+procedure umlDecodeStreamBASE64(const buffer: TPascalString; output: TCore_Stream); overload; { Decode Base64 from a TPascalString and write decoded bytes to a stream. }
+procedure umlEncodeStreamBASE64(buffer: TCore_Stream; var output: TPascalString); overload; { Encode a stream's content to Base64 and return as a string. }
+function umlDivisionBase64Text(const buffer: TPascalString; width: Integer; DivisionAsPascalString: Boolean): TPascalString; overload; { Format a Base64 string with line breaks at specified width, optionally as Pascal string literal. }
+function umlTestBase64(const text: TPascalString): Boolean; overload; { Test if a string appears to be valid Base64 (can decode without error). }
+
 
 type
   TMD5_Pool = TGenericsList<TMD5>; { TMD5_Pool – generic list of MD5 digests. }
@@ -774,6 +778,7 @@ procedure umlCacheFileMD5(FileName: U_String); { Asynchronously cache MD5 of a f
 procedure umlCacheFileMD5FromDirectory(Directory_, Filter_: U_String); { Asynchronously cache MD5 of all files in a directory matching a filter. }
 
 {$REGION 'crc16define'}
+
 
 const
   CRC16Table: array [0 .. 255] of Word = (
@@ -1184,7 +1189,7 @@ begin
         end;
       varBoolean: Result := umlBoolToStr(v);
       else
-        Result := VarToStr(v);
+          Result := VarToStr(v);
     end;
   except
     try
@@ -2669,6 +2674,48 @@ begin
   Result := True;
 end;
 
+{$IFDEF FPC}{$IFDEF UNIX}
+function zdb_libc_fsync(fd: Integer): Integer; cdecl; external 'c' name 'fsync';
+{$ENDIF}{$ENDIF}
+
+function umlStreamSyncHardware(stream: TCore_Stream): Boolean;
+begin
+  inc(umlSyncHardware_Calls);
+  Result := False;
+  if stream = nil then
+      exit;
+  if not (stream is TCore_FileStream) then
+      exit;
+{$IFDEF MSWINDOWS}
+  Result := FlushFileBuffers(TCore_FileStream(stream).Handle);
+{$ELSE}
+  {$IFDEF FPC}
+  if TCore_FileStream(stream).Handle >= 0 then
+      Result := zdb_libc_fsync(Integer(TCore_FileStream(stream).Handle)) = 0;
+  {$ENDIF FPC}
+{$ENDIF MSWINDOWS}
+end;
+
+function umlFileSyncHardware(const FileName_: SystemString): Boolean;
+var
+  fs: TCore_FileStream;
+begin
+  Result := False;
+  if not umlFileExists(FileName_) then
+      exit;
+  fs := nil;
+  try
+      try
+          fs := TCore_FileStream.Create(FileName_, fmOpenReadWrite);
+      except
+          fs := TCore_FileStream.Create(FileName_, fmOpenRead);
+      end;
+      Result := umlStreamSyncHardware(fs);
+  finally
+      DisposeObject(fs);
+  end;
+end;
+
 function umlFileUpdate(var IOHnd: TIOHnd): Boolean;
 begin
   if (IOHnd.IsOpen = False) or (IOHnd.Handle = nil) then
@@ -2684,11 +2731,7 @@ begin
   if IOHnd.Handle is TSafe_Flush_Stream then
       TSafe_Flush_Stream(IOHnd.Handle).Flush
   else if IOHnd.Handle is TCore_FileStream then
-    begin
-{$IFDEF MSWINDOWS}
-      FlushFileBuffers(TCore_FileStream(IOHnd.Handle).Handle);
-{$ENDIF MSWINDOWS}
-    end;
+    umlStreamSyncHardware(IOHnd.Handle);
 
   IOHnd.ChangeFromWrite := False;
   Result := True;
@@ -2849,6 +2892,43 @@ begin
   Result := umlFileRead(IOHnd, Size, buff);
 end;
 
+var
+  umlIO_Trace_File: Text;
+  umlIO_Trace_State: Integer = 0;
+
+procedure umlIOTrace(const S: SystemString);
+var
+  fn: SystemString;
+begin
+  if umlIO_Trace_State = 0 then
+    begin
+      fn := GetEnvironmentVariable('ZDB2_IO_TRACE');
+      if fn = '' then
+          umlIO_Trace_State := 2
+      else
+        begin
+          AssignFile(umlIO_Trace_File, fn);
+          try
+            if FileExists(fn) then
+                Append(umlIO_Trace_File)
+            else
+                Rewrite(umlIO_Trace_File);
+            umlIO_Trace_State := 1;
+          except
+            umlIO_Trace_State := 2;
+          end;
+        end;
+    end;
+  if umlIO_Trace_State <> 1 then
+      exit;
+  try
+    WriteLn(umlIO_Trace_File, S);
+    Flush(umlIO_Trace_File);
+  except
+    umlIO_Trace_State := 2;
+  end;
+end;
+
 function umlFilePrepareWrite(var IOHnd: TIOHnd): Boolean;
 begin
   Result := True;
@@ -2864,6 +2944,8 @@ begin
     begin
       m64 := TMS64(IOHnd.Cache.PrepareWriteBuff);
       IOHnd.Cache.PrepareWriteBuff := nil;
+      if umlIO_Trace_State = 1 then
+          umlIOTrace(Format('flush ioh=%p at=%d size=%d', [@IOHnd, IOHnd.Handle.Position, m64.Size]));
       if IOHnd.Handle.Write(m64.Memory^, m64.Size) <> m64.Size then
         begin
           IOHnd.Return := C_FileWriteError;
@@ -2910,6 +2992,8 @@ begin
           Result := False;
           exit;
         end;
+      if umlIO_Trace_State = 1 then
+          umlIOTrace(Format('buffer ioh=%p pos=%d size=%d at=%d total=%d', [@IOHnd, IOHnd.Position, Size, IOHnd.Handle.Position, TMS64(IOHnd.Cache.PrepareWriteBuff).Size]));
 
       inc(IOHnd.Position, Size);
       if IOHnd.Position > IOHnd.Size then
@@ -3743,7 +3827,7 @@ begin
         Result := lst[i];
 end;
 
-function umlGetFirstStr_Discontinuity(const sVal, trim_s: TPascalString): TPascalString;
+function umlGetFirstStr___(const sVal, trim_s: TPascalString): TPascalString;
 var
   Next_Pos_, First_Pos_: Integer;
 begin
@@ -3772,7 +3856,7 @@ begin
   Result := umlCopyStr(Result, Next_Pos_, First_Pos_);
 end;
 
-function umlDeleteFirstStr_Discontinuity(const sVal, trim_s: TPascalString): TPascalString;
+function umlDeleteFirstStr___(const sVal, trim_s: TPascalString): TPascalString;
 var
   First_Pos_: Integer;
 begin
@@ -3797,7 +3881,7 @@ begin
   Result := umlCopyStr(Result, First_Pos_, Result.L + 1);
 end;
 
-function umlGetLastStr_Discontinuity(const sVal, trim_s: TPascalString): TPascalString;
+function umlGetLastStr___(const sVal, trim_s: TPascalString): TPascalString;
 var
   Prev_Pos_, Last_Pos_: Integer;
 begin
@@ -3820,7 +3904,7 @@ begin
   Result := umlCopyStr(Result, Last_Pos_ + 1, Prev_Pos_ + 1);
 end;
 
-function umlDeleteLastStr_Discontinuity(const sVal, trim_s: TPascalString): TPascalString;
+function umlDeleteLastStr___(const sVal, trim_s: TPascalString): TPascalString;
 var
   Last_Pos_: Integer;
 begin
@@ -3845,7 +3929,7 @@ begin
   umlSetLength(Result, Last_Pos_);
 end;
 
-function umlGetIndexStrCount_Discontinuity(const sVal, trim_s: TPascalString): Integer;
+function umlGetIndexStrCount___(const sVal, trim_s: TPascalString): Integer;
 var
   S: TPascalString;
   Pos_: Integer;
@@ -3871,7 +3955,7 @@ begin
     end;
 end;
 
-function umlGetIndexStr_Discontinuity(const sVal: TPascalString; trim_s: TPascalString; index: Integer): TPascalString;
+function umlGetIndexStr___(const sVal: TPascalString; trim_s: TPascalString; index: Integer): TPascalString;
 var
   umlGetIndexName_Repeat: Integer;
 begin
@@ -3883,19 +3967,19 @@ begin
       end;
     0, 1:
       begin
-        Result := umlGetFirstStr_Discontinuity(sVal, trim_s);
+        Result := umlGetFirstStr___(sVal, trim_s);
         exit;
       end;
   end;
-  if index >= umlGetIndexStrCount_Discontinuity(sVal, trim_s) then
+  if index >= umlGetIndexStrCount___(sVal, trim_s) then
     begin
-      Result := umlGetLastStr_Discontinuity(sVal, trim_s);
+      Result := umlGetLastStr___(sVal, trim_s);
       exit;
     end;
   Result := sVal;
   for umlGetIndexName_Repeat := 2 to index do
-      Result := umlDeleteFirstStr_Discontinuity(Result, trim_s);
-  Result := umlGetFirstStr_Discontinuity(Result, trim_s);
+      Result := umlDeleteFirstStr___(Result, trim_s);
+  Result := umlGetFirstStr___(Result, trim_s);
 end;
 
 function umlGetFirstTextPos(const S: TPascalString; const TextArry: TArrayPascalString; var OutText: TPascalString): Integer;
@@ -4230,12 +4314,12 @@ end;
 
 function umlIntToStr(Parameter: Int128): TPascalString;
 begin
-  Result := Parameter.ToString;
+  Result := Parameter.ToString.Text;
 end;
 
 function umlIntToStr(Parameter: UInt128): TPascalString;
 begin
-  Result := Parameter.ToString;
+  Result := Parameter.ToString.Text;
 end;
 
 function umlIntToStr(Parameter: Integer): TPascalString;
@@ -4438,7 +4522,7 @@ end;
 function umlStrToInt128(const V_: TPascalString; _Def: Int128): Int128;
 begin
   try
-      Result := Int128(V_);
+      Result := Int128(V_.text);
   except
       Result := _Def;
   end;
@@ -5660,7 +5744,7 @@ begin
                   end;
               end;
             else
-              Result.Append(psSrc[i]);
+                Result.Append(psSrc[i]);
           end;
           inc(i);
         end;
@@ -5769,7 +5853,7 @@ begin
   zj.S['host'] := host;
   zj.S['port'] := port;
   zj.S['path'] := path;
-  Result := zj.ToJSONString(True);
+  Result := zj.ToJSONString(True).Text;
   DisposeObject(zj);
 end;
 
@@ -5790,7 +5874,7 @@ begin
   Init();
   try
     zj := TZJ.Create;
-    zj.LoadFromText(Data_);
+    zj.ParseText(Data_);
     prefix := zj.S['prefix'];
     user := zj.S['user'];
     passwd := zj.S['passwd'];
@@ -5977,7 +6061,7 @@ begin
         cont.EOLSize := 1;
       end;
     else
-      cont.EOLSize := 0;
+        cont.EOLSize := 0;
   end;
 
   Result := True;
@@ -8250,8 +8334,8 @@ begin
           j := 0;
           while (j < length(king)) and (n.L > 0) do
             begin
-              king[j] := umlGetFirstStr_Discontinuity(n, ',');
-              n := umlDeleteFirstStr_Discontinuity(n, ',');
+              king[j] := umlGetFirstStr___(n, ',');
+              n := umlDeleteFirstStr___(n, ',');
               inc(j);
             end;
 
@@ -8271,8 +8355,8 @@ begin
             j := 0;
             while (j < length(buff)) and (n.L > 0) do
               begin
-                buff[j] := umlGetFirstStr_Discontinuity(n, ',');
-                n := umlDeleteFirstStr_Discontinuity(n, ',');
+                buff[j] := umlGetFirstStr___(n, ',');
+                n := umlDeleteFirstStr___(n, ',');
                 inc(j);
               end;
             OnNotify(sour[i], king, buff);
@@ -8310,8 +8394,8 @@ begin
           j := 0;
           while (j < length(king)) and (n.L > 0) do
             begin
-              king[j] := umlGetFirstStr_Discontinuity(n, ',');
-              n := umlDeleteFirstStr_Discontinuity(n, ',');
+              king[j] := umlGetFirstStr___(n, ',');
+              n := umlDeleteFirstStr___(n, ',');
               inc(j);
             end;
 
@@ -8335,8 +8419,8 @@ begin
           j := 0;
           while (j < length(buff)) and (n.L > 0) do
             begin
-              buff[j] := umlGetFirstStr_Discontinuity(n, ',');
-              n := umlDeleteFirstStr_Discontinuity(n, ',');
+              buff[j] := umlGetFirstStr___(n, ',');
+              n := umlDeleteFirstStr___(n, ',');
               inc(j);
             end;
           OnNotify(S, king, buff);
@@ -8371,8 +8455,8 @@ begin
           j := 0;
           while (j < length(king)) and (n.L > 0) do
             begin
-              king[j] := umlGetFirstStr_Discontinuity(n, ',');
-              n := umlDeleteFirstStr_Discontinuity(n, ',');
+              king[j] := umlGetFirstStr___(n, ',');
+              n := umlDeleteFirstStr___(n, ',');
               inc(j);
             end;
 
@@ -8392,8 +8476,8 @@ begin
             j := 0;
             while (j < length(buff)) and (n.L > 0) do
               begin
-                buff[j] := umlGetFirstStr_Discontinuity(n, ',');
-                n := umlDeleteFirstStr_Discontinuity(n, ',');
+                buff[j] := umlGetFirstStr___(n, ',');
+                n := umlDeleteFirstStr___(n, ',');
                 inc(j);
               end;
             OnNotify(sour[i], king, buff);
@@ -8431,8 +8515,8 @@ begin
           j := 0;
           while (j < length(king)) and (n.L > 0) do
             begin
-              king[j] := umlGetFirstStr_Discontinuity(n, ',');
-              n := umlDeleteFirstStr_Discontinuity(n, ',');
+              king[j] := umlGetFirstStr___(n, ',');
+              n := umlDeleteFirstStr___(n, ',');
               inc(j);
             end;
 
@@ -8456,8 +8540,8 @@ begin
           j := 0;
           while (j < length(buff)) and (n.L > 0) do
             begin
-              buff[j] := umlGetFirstStr_Discontinuity(n, ',');
-              n := umlDeleteFirstStr_Discontinuity(n, ',');
+              buff[j] := umlGetFirstStr___(n, ',');
+              n := umlDeleteFirstStr___(n, ',');
               inc(j);
             end;
           OnNotify(S, king, buff);
@@ -8492,8 +8576,8 @@ begin
           j := 0;
           while (j < length(king)) and (n.L > 0) do
             begin
-              king[j] := umlGetFirstStr_Discontinuity(n, ',');
-              n := umlDeleteFirstStr_Discontinuity(n, ',');
+              king[j] := umlGetFirstStr___(n, ',');
+              n := umlDeleteFirstStr___(n, ',');
               inc(j);
             end;
 
@@ -8513,8 +8597,8 @@ begin
             j := 0;
             while (j < length(buff)) and (n.L > 0) do
               begin
-                buff[j] := umlGetFirstStr_Discontinuity(n, ',');
-                n := umlDeleteFirstStr_Discontinuity(n, ',');
+                buff[j] := umlGetFirstStr___(n, ',');
+                n := umlDeleteFirstStr___(n, ',');
                 inc(j);
               end;
             OnNotify(sour[i], king, buff);
@@ -8552,8 +8636,8 @@ begin
           j := 0;
           while (j < length(king)) and (n.L > 0) do
             begin
-              king[j] := umlGetFirstStr_Discontinuity(n, ',');
-              n := umlDeleteFirstStr_Discontinuity(n, ',');
+              king[j] := umlGetFirstStr___(n, ',');
+              n := umlDeleteFirstStr___(n, ',');
               inc(j);
             end;
 
@@ -8577,8 +8661,8 @@ begin
           j := 0;
           while (j < length(buff)) and (n.L > 0) do
             begin
-              buff[j] := umlGetFirstStr_Discontinuity(n, ',');
-              n := umlDeleteFirstStr_Discontinuity(n, ',');
+              buff[j] := umlGetFirstStr___(n, ',');
+              n := umlDeleteFirstStr___(n, ',');
               inc(j);
             end;
           OnNotify(S, king, buff);
@@ -8905,4 +8989,3 @@ if __ExLibs__ <> nil then
 DisposeObject(FileMD5Cache);
 
 end.
- 

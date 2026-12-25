@@ -425,11 +425,28 @@ type
       * @return lower‑case SystemString.
     }
     function LowerText: SystemString;
+    property ToLower: SystemString read LowerText;
 
     { * Returns an upper‑case copy of the string (using SysUtils.UpperCase).
       * @return upper‑case SystemString.
     }
     function UpperText: SystemString;
+    property ToUpper: SystemString read UpperText;
+
+    { * ShortText
+      * Returns a shortened representation of the string.
+      *
+      * When the string length L exceeds MaxL and MaxL is greater than
+      * LL_ + RL_, the result is formed by taking the first LL_ characters,
+      * adding ' ... ', and then appending the last RL_ characters.
+      * Otherwise, the original string is returned unchanged.
+      *
+      * @param MaxL  Maximum length threshold for truncation.
+      * @param LL_   Number of characters to keep from the left side.
+      * @param RL_   Number of characters to keep from the right side.
+      * @return      The shortened string, or the original string.
+    }
+    function ShortText(MaxL, LL_, RL_: Integer): TPascalString;
 
     // ----- Inversion (reverse) --------------------------------------------
 
@@ -445,6 +462,16 @@ type
       * @return new string with trimmed ends.
     }
     function TrimChar(const Chars: TPascalString): TPascalString;
+    { * Removes all leading characters that belong to the given set.
+      * @param Chars set of characters to trim from the beginning.
+      * @return new string with leading characters removed.
+    }
+    function TrimLeftChar(const Chars: TPascalString): TPascalString;
+    { * Removes all trailing characters that belong to the given set.
+      * @param Chars set of characters to trim from the end.
+      * @return new string with trailing characters removed.
+    }
+    function TrimRightChar(const Chars: TPascalString): TPascalString;
 
     { * Removes all characters that belong to a set (either explicit or category).
       * @param Chars characters to delete (as TPascalString or TOrdChars).
@@ -470,7 +497,6 @@ type
     }
     function BuildAnsiChar(var siz: Integer): Pointer; overload;
     function BuildAnsiChar: Pointer; overload;
-    function BuildAnsiChar(autofree: Boolean): Pointer; overload;
 
     { * Fills the string from a null‑terminated ANSI buffer.
       * @param p pointer to the buffer.
@@ -501,7 +527,6 @@ type
     }
     function BuildWideChar(var siz: Integer): Pointer; overload;
     function BuildWideChar: Pointer; overload;
-    function BuildWideChar(autofree: Boolean): Pointer; overload;
 
     { * Fills the string from a null‑terminated WideChar buffer.
       * @param p pointer to the buffer.
@@ -525,7 +550,6 @@ type
 
     function BuildUTF8AnsiChar(var siz: Integer): Pointer; overload; // Allocates a null-terminated UTF‑8 buffer; returns pointer and sets siz to allocated size (caller must free unless autofree used).
     function BuildUTF8AnsiChar: Pointer; overload; // Allocates a null-terminated UTF‑8 buffer; returns pointer (caller must free unless autofree used).
-    function BuildUTF8AnsiChar(autofree: Boolean): Pointer; overload; // Allocates a null-terminated UTF‑8 buffer; if autofree=True, the buffer is automatically freed after 60 seconds via Z.Notify.
     procedure ReadUTF8AnsiChar(p: Pointer; MaxSiz: NativeInt); overload; // Reads a null-terminated UTF‑8 buffer up to MaxSiz bytes into the string; stops at null terminator or MaxSiz.
     procedure ReadUTF8AnsiChar(p: Pointer); overload; // Reads a null-terminated UTF‑8 buffer into the string; stops at null terminator.
     class function ReadUTF8AnsiCharTo(p: Pointer; MaxSiz: NativeInt): TPascalString; overload; static; // Creates a TPascalString from a null-terminated UTF‑8 buffer up to MaxSiz bytes.
@@ -747,7 +771,7 @@ const
 
 implementation
 
-uses SysUtils, Variants, Z.Notify;
+uses SysUtils, Variants;
 
 { *****************************************************************************
   * Internal helper routines for efficient concatenation of character arrays
@@ -1764,6 +1788,16 @@ begin
   SetLength(Result, length(buff));
   if length(buff) > 0 then
       CopyPtr(@buff[0], @Result[FirstCharPos], length(buff) * SystemCharSize);
+{$IFDEF FPC}
+  // FPC detail: buff is a byte buffer that always holds UTF-8 in this
+  // library.  A freshly created AnsiString carries DefaultSystemCodePage
+  // (CP936 on a Chinese Windows), so any later Ansi->Unicode conversion
+  // (USystemString, TUPascalString, TEncoding.UTF8.GetBytes(Text), ...)
+  // would decode the UTF-8 bytes with the wrong code page and turn
+  // "阿=a" into "锘块樋=a".  Tagging the result as CP_UTF8 declares what the
+  // bytes really are; no conversion is performed (Convert = False).
+  SetCodePage(RawByteString(Result), CP_UTF8, False);
+{$ENDIF FPC}
 end;
 
 procedure TPascalString.SetText(const Value: SystemString);
@@ -1805,7 +1839,11 @@ begin
   if length(buff) = 0 then
       Exit;
 {$IFDEF FPC}
-  Result := SysUtils.TEncoding.UTF8.GetBytes(Text);
+  // Under FPC the buffer is already a UTF-8 byte sequence, so the conversion
+  // is a verbatim copy.  Round-tripping through Text would only add a chance
+  // of re-interpreting the bytes with the wrong code page.
+  SetLength(Result, length(buff));
+  CopyPtr(@buff[0], @Result[0], length(buff));
 {$ELSE}
   Result := SysUtils.TEncoding.UTF8.GetBytes(buff);
 {$ENDIF}
@@ -1813,6 +1851,15 @@ end;
 
 procedure TPascalString.SetUTF8(const Value: TBytes);
 // Set content from UTF‑8 bytes; fallback to platform encoding on error.
+{$IFDEF FPC}
+begin
+  SetLength(buff, 0);
+  if length(Value) = 0 then
+      Exit;
+  SetLength(buff, length(Value));
+  CopyPtr(@Value[0], @buff[0], length(Value));
+end;
+{$ELSE FPC}
 begin
   SetLength(buff, 0);
   if length(Value) = 0 then
@@ -1823,6 +1870,7 @@ begin
       SetPlatformBytes(Value);
   end;
 end;
+{$ENDIF FPC}
 
 function TPascalString.GetPlatformBytes: TBytes;
 // Convert to system default encoding bytes.
@@ -2387,6 +2435,13 @@ begin
   Result := UpperCase(Text);
 end;
 
+function TPascalString.ShortText(MaxL, LL_, RL_: Integer): TPascalString;
+begin
+  if (L > MaxL) and (MaxL > (LL_ + RL_)) then
+      Result.Text := GetString(1, LL_).Text + ' ... ' + GetString(L - RL_, L).Text
+  else Result := Self;
+end;
+
 function TPascalString.Invert: TPascalString;
 // Reverse the string.
 var i, j: Integer;
@@ -2402,7 +2457,7 @@ end;
 
 function TPascalString.TrimChar(const Chars: TPascalString): TPascalString;
 // Trim leading/trailing characters that are in Chars.
-var L_, bp, EP: Integer;
+var L_, bp, ep: Integer;
 begin
   Result := '';
   L_ := Len;
@@ -2421,18 +2476,54 @@ begin
           Result := ''
       else
         begin
-          EP := L_;
-          while CharIn(GetChars(EP), @Chars) do
+          ep := L_;
+          while CharIn(GetChars(ep), @Chars) do
             begin
-              dec(EP);
-              if (EP < 1) then
+              dec(ep);
+              if (ep < 1) then
                 begin
                   Result := ''; Exit;
                 end;
             end;
-          Result := GetString(bp, EP + 1);
+          Result := GetString(bp, ep + 1);
         end;
     end;
+end;
+
+function TPascalString.TrimLeftChar(const Chars: TPascalString): TPascalString;
+var
+  L_, bp: Integer;
+begin
+  L_ := Len;
+  if L_ = 0 then
+      Exit('');
+
+  bp := 1;
+  while (bp <= L_) and CharIn(GetChars(bp), @Chars) do
+      inc(bp);
+
+  if bp > L_ then
+      Result := ''
+  else
+      Result := GetString(bp, L_ + 1);
+end;
+
+function TPascalString.TrimRightChar(const Chars: TPascalString): TPascalString;
+var
+  L_, ep: Integer;
+begin
+  L_ := Len;
+  if L_ = 0 then
+      Exit('');
+
+  ep := L_;
+  while (ep >= 1) and CharIn(GetChars(ep), @Chars) do
+      dec(ep);
+
+  if ep < 1 then
+      Result := ''
+  else
+      Result := GetString(1, ep + 1);
 end;
 
 function TPascalString.DeleteChar(const Chars: TPascalString): TPascalString;
@@ -2518,12 +2609,6 @@ begin
   Result := BuildAnsiChar(siz);
 end;
 
-function TPascalString.BuildAnsiChar(autofree: Boolean): Pointer;
-begin
-  Result := BuildAnsiChar();
-  Z.Notify.DelayFreeMemory(60.0, Result);
-end;
-
 procedure TPascalString.ReadAnsiChar(p: Pointer; MaxSiz: NativeInt);
 // Read null‑terminated ANSI buffer into string.
 var n: NativeInt; buff_: TBytes;
@@ -2579,13 +2664,32 @@ function TPascalString.BuildWideChar(var siz: Integer): Pointer;
 type
   PWord_ = ^Word;
 var p_: PWord_;
+{$IFDEF FPC}
+  ws: UnicodeString;
+  n, i: Integer;
+{$ENDIF FPC}
 begin
+{$IFDEF FPC}
+  // Under FPC buff holds UTF‑8 bytes (see the GetUTF8 note above), so copying
+  // it verbatim would hand the Win32 *W APIs a byte‑swapped string and every
+  // call would fail with ERROR_FILE_NOT_FOUND. Decode to UTF‑16 first: that is
+  // the only reason this helper exists.
+  ws := UTF8Decode(Text);
+  n := length(ws);
+  siz := DeltaStep(n + 1, 16) * 2;
+  p_ := GetMemory(siz);
+  FillPtr(p_, siz, 0);
+  for i := 1 to n do
+      PWord_(GetPtr(p_, (i - 1) shl 1))^ := Word(Ord(ws[i]));
+  Result := p_;
+{$ELSE FPC}
   siz := DeltaStep(length(buff) + 1, 16) * 2;
   p_ := GetMemory(siz);
   if length(buff) > 0 then
       CopyPtr(@buff[0], p_, length(buff) shl 1);
   PWord_(GetPtr(p_, length(buff) shl 1))^ := 0;
   Result := p_;
+{$ENDIF FPC}
 end;
 
 function TPascalString.BuildWideChar: Pointer;
@@ -2595,16 +2699,31 @@ begin
   Result := BuildWideChar(siz);
 end;
 
-function TPascalString.BuildWideChar(autofree: Boolean): Pointer;
-begin
-  Result := BuildWideChar();
-  Z.Notify.DelayFreeMemory(60.0, Result);
-end;
-
 procedure TPascalString.ReadWideChar(p: Pointer; MaxSiz: NativeInt);
 // Read null‑terminated WideChar buffer.
 var n: NativeInt;
+{$IFDEF FPC}
+  ws: UnicodeString;
+  s8: UTF8String;
+  b: TBytes;
+  i: NativeInt;
+{$ENDIF FPC}
 begin
+{$IFDEF FPC}
+  // Mirror of BuildWideChar: the incoming buffer is UTF‑16, the storage is
+  // UTF‑8, so a raw copy would produce mojibake for every non‑ASCII character.
+  n := 0;
+  while (n < MaxSiz) and (PWord(GetPtr(p, n))^ <> 0) do
+      inc(n, 2);
+  SetLength(ws, n shr 1);
+  for i := 1 to length(ws) do
+      ws[i] := WideChar(PWord(GetPtr(p, (i - 1) shl 1))^);
+  s8 := UTF8Encode(ws);
+  SetLength(b, length(s8));
+  if length(b) > 0 then
+      CopyPtr(@s8[1], @b[0], length(b));
+  SetUTF8(b);
+{$ELSE FPC}
   n := 0;
   while (PWord(GetPtr(p, n))^ <> 0) and (n < MaxSiz) do
       inc(n, 2);
@@ -2614,12 +2733,32 @@ begin
 
   SetLength(buff, n shr 1);
   CopyPtr(p, @buff[0], n);
+{$ENDIF FPC}
 end;
 
 procedure TPascalString.ReadWideChar(p: Pointer);
 // Read null‑terminated WideChar buffer.
 var n: NativeInt;
+{$IFDEF FPC}
+  ws: UnicodeString;
+  s8: UTF8String;
+  b: TBytes;
+  i: NativeInt;
+{$ENDIF FPC}
 begin
+{$IFDEF FPC}
+  n := 0;
+  while PWord(GetPtr(p, n))^ <> 0 do
+      inc(n, 2);
+  SetLength(ws, n shr 1);
+  for i := 1 to length(ws) do
+      ws[i] := WideChar(PWord(GetPtr(p, (i - 1) shl 1))^);
+  s8 := UTF8Encode(ws);
+  SetLength(b, length(s8));
+  if length(b) > 0 then
+      CopyPtr(@s8[1], @b[0], length(b));
+  SetUTF8(b);
+{$ELSE FPC}
   n := 0;
   while PWord(GetPtr(p, n))^ <> 0 do
     begin
@@ -2627,6 +2766,7 @@ begin
     end;
   SetLength(buff, n shr 1);
   CopyPtr(p, @buff[0], n);
+{$ENDIF FPC}
 end;
 
 class function TPascalString.ReadWideCharTo(p: Pointer; MaxSiz: NativeInt): TPascalString;
@@ -2672,12 +2812,6 @@ var
   siz: Integer;
 begin
   Result := BuildUTF8AnsiChar(siz);
-end;
-
-function TPascalString.BuildUTF8AnsiChar(autofree: Boolean): Pointer;
-begin
-  Result := BuildUTF8AnsiChar();
-  Z.Notify.DelayFreeMemory(60.0, Result);
 end;
 
 procedure TPascalString.ReadUTF8AnsiChar(p: Pointer; MaxSiz: NativeInt);
@@ -2804,4 +2938,3 @@ begin
 end;
 
 end.
- 

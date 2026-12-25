@@ -1,4 +1,4 @@
-﻿(*
+(*
 MIT License
 
 Copyright (c) 2026 by.LaoZhang qq600585
@@ -675,7 +675,7 @@ begin
         end;
     end;
 
-  DelayFreeObj(1.0, Self);
+  ZDB2_Delay_Free_Object(Self, 500);
 end;
 
 constructor TZDB2_Custom_Batch_Data_Post_Bridge.Create(Owner_Large_DB_Engine_: TZDB2_Large);
@@ -1443,10 +1443,11 @@ begin
   FM_DB.Stop_Copy;
   FL_DB.Stop_Copy;
 
-  { safe flush }
-  FS_DB.Flush(False);
-  FM_DB.Flush(False);
-  FL_DB.Flush(False);
+  { Safe flush, and safe means waiting: a posted flush would be cancelled by the
+    dispose that follows. Both call sites are the last chance to persist. }
+  FS_DB.Flush(True);
+  FM_DB.Flush(True);
+  FL_DB.Flush(True);
 
   { wait post bridge }
   Wait_Batch_Post;
@@ -1635,10 +1636,11 @@ begin
   FM_DB.Stop_Copy;
   FL_DB.Stop_Copy;
 
-  { safe flush }
-  FS_DB.Flush(False);
-  FM_DB.Flush(False);
-  FL_DB.Flush(False);
+  { Safe flush, and safe means waiting: a posted flush would be cancelled by the
+    dispose that follows. Both call sites are the last chance to persist. }
+  FS_DB.Flush(True);
+  FM_DB.Flush(True);
+  FL_DB.Flush(True);
 
   { wait post bridge }
   Wait_Batch_Post;
@@ -2689,4 +2691,3 @@ begin
 end;
 
 end.
- 

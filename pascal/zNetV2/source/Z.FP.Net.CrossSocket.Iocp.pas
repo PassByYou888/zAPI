@@ -1,4 +1,4 @@
-﻿(*
+(*
 MIT License
 
 Copyright (c) 2026 by.LaoZhang qq600585
@@ -71,6 +71,9 @@ uses
   Z.FP.Net.Wship6,
   Z.FP.Net.SocketAPI,
   Z.FP.Net.CrossSocket.Base;
+
+const
+  C_CrossSocket_IOCP_Edition = '2.00';
 
 type
   TIocpListen = class(TAbstractCrossListen)
@@ -149,10 +152,14 @@ type
     procedure _HandleConnect(APerIoData: PPerIoData);
     procedure _HandleRead(APerIoData: PPerIoData);
     procedure _HandleWrite(APerIoData: PPerIoData);
+
+    { Resolve ALocalHost and bind ASocket to it before ConnectEx. }
+    function _Bind_Local(ASocket: THandle; const ALocalHost: SystemString;
+      AFamily: Integer): Boolean;
   protected
-    function CreateListen(AOwner: ICrossSocket; AListenSocket: THandle;
+    function CreateListen(AOwner: TAbstractCrossSocket; AListenSocket: THandle;
       AFamily, ASockType, AProtocol: Integer): ICrossListen; override;
-    function CreateConnection(AOwner: ICrossSocket; AClientSocket: THandle;
+    function CreateConnection(AOwner: TAbstractCrossSocket; AClientSocket: THandle;
       AConnectType: TConnectType): ICrossConnection; override;
 
     procedure StartLoop; override;
@@ -162,10 +169,16 @@ type
       const ACallback: TProc_ICrossListen_Boolean = nil); override;
     procedure Connect(const AHost: SystemString; APort: Word;
       const ACallback: TProc_ICrossConnection_Boolean = nil); override;
+    procedure Connect_From(const AHost: SystemString; APort: Word;
+      const ALocalHost: SystemString;
+      const ACallback: TProc_ICrossConnection_Boolean = nil); override;
     procedure Send(AConnection: ICrossConnection; ABuf: Pointer; ALen: Integer;
       const ACallback: TProc_ICrossConnection_Boolean = nil); override;
 
     function ProcessIoEvent: Boolean; override;
+
+    function _ProcessIo(ATimeout: Cardinal): Boolean;
+    procedure _Drain_Pending_Io(AMaxMs: Integer);
   end;
 
 {$ENDIF MSWINDOWS}
@@ -278,6 +291,38 @@ end;
   * Sets SO_UPDATE_ACCEPT_CONTEXT, associates the new socket with the IOCP,
   * creates the connection object, and posts a zero‑byte read.
 }
+{ *
+  * _Bind_Local - bind ASocket to ALocalHost (port 0) before ConnectEx.
+}
+function TIocpCrossSocket._Bind_Local(ASocket: THandle;
+  const ALocalHost: SystemString; AFamily: Integer): Boolean;
+var
+  LHints: TRawAddrInfo;
+  LHead, LScan: PRawAddrInfo;
+begin
+  Result := False;
+  FillChar(LHints, SizeOf(TRawAddrInfo), 0);
+  LHints.ai_family := AFamily;
+  LHints.ai_socktype := SOCK_STREAM;
+  LHints.ai_protocol := IPPROTO_TCP;
+
+  LHead := TSocketAPI.GetAddrInfo(ALocalHost, 0, LHints);
+  if LHead = nil then
+    Exit;
+
+  try
+    LScan := LHead;
+    while LScan <> nil do
+      begin
+        if LScan^.ai_family = AFamily then
+          Exit(TSocketAPI.Bind(ASocket, LScan^.ai_addr, LScan^.ai_addrlen) = 0);
+        LScan := PRawAddrInfo(LScan^.ai_next);
+      end;
+  finally
+    TSocketAPI.FreeAddrInfo(LHead);
+  end;
+end;
+
 procedure TIocpCrossSocket._HandleAccept(APerIoData: PPerIoData);
 var
   LListen: ICrossListen;
@@ -285,13 +330,25 @@ var
   LClientSocket, LListenSocket: THandle;
 begin
   LListen := APerIoData.CrossData as ICrossListen;
-  if not _NewAccept(LListen) then
-    Exit; // post next AcceptEx
-
   LClientSocket := APerIoData.Socket;
   LListenSocket := LListen.Socket;
 
-  // Required for getpeername to work on accepted socket
+  { *
+    * 监听已经关掉时，之前投递出去的 AcceptEx 仍可能带回一个已经握手的
+    * 连接。这时候不能再建连接对象 —— 它没有机会被 CloseAll 收走，
+    * 于是每轮泄漏一批 socket（实测 500 连接 × 3 轮 fd 每轮 +64）。
+    * 直接关掉这个 socket 即可：客户端会看到连接被 reset。
+  }
+  if LListen.IsClosed then
+    begin
+      if (LClientSocket <> 0) then
+          TSocketAPI.CloseSocket(LClientSocket);
+      Exit;
+    end;
+
+  // The accepted socket is handled first: dropping it just because the next
+  // AcceptEx could not be posted would strand a fully established connection
+  // (the client would hang until its timeout).
   if (TSocketAPI.SetSockOpt<THandle>(LClientSocket, SOL_SOCKET,
       SO_UPDATE_ACCEPT_CONTEXT, LListenSocket) < 0) then
     begin
@@ -299,24 +356,26 @@ begin
       _LogLastOsError('TIocpCrossSocket._HandleAccept.SetSockOpt');
 {$ENDIF}
       TSocketAPI.CloseSocket(LClientSocket);
-      Exit;
-    end;
-
-  if (CreateIoCompletionPort(LClientSocket, FIocpHandle, ULONG_PTR(LClientSocket), 0) = 0) then
+    end
+  else if (CreateIoCompletionPort(LClientSocket, FIocpHandle, ULONG_PTR(LClientSocket), 0) = 0) then
     begin
 {$IFDEF DEBUG}
       _LogLastOsError('TIocpCrossSocket._HandleAccept.CreateIoCompletionPort');
 {$ENDIF}
       TSocketAPI.CloseSocket(LClientSocket);
-      Exit;
+    end
+  else
+    begin
+      LConnection := CreateConnection(Self, LClientSocket, ctAccept);
+      TriggerConnecting(LConnection);
+      TriggerConnected(LConnection);
+
+      if not _NewReadZero(LConnection) then
+          LConnection.Close;
     end;
 
-  LConnection := CreateConnection(Self, LClientSocket, ctAccept);
-  TriggerConnecting(LConnection);
-  TriggerConnected(LConnection);
-
-  if not _NewReadZero(LConnection) then
-      LConnection.Close;
+  // Refill the accept pipeline.
+  _NewAccept(LListen);
 end;
 
 { *
@@ -448,7 +507,6 @@ end;
 procedure TIocpCrossSocket.StopLoop;
 var
   I: Integer;
-  LCurrentThreadID: TThreadID;
 begin
   if (FIoThreads = nil) then
     Exit;
@@ -457,21 +515,15 @@ begin
   while (ListensCount > 0) or (ConnectionsCount > 0) do
     Sleep(1);
 
+  // 连接都关掉之后，端口里还压着一批"已中止"的完成包，
+  // 它们持有连接接口与 I/O 数据；不吃完就发停机包会直接丢弃它们。
+  _Drain_Pending_Io(200);
+
   // Post a special packet to each thread
   for I := 0 to Length(FIoThreads) - 1 do
       PostQueuedCompletionStatus(FIocpHandle, 0, 0, POverlapped(SHUTDOWN_FLAG));
 
-  LCurrentThreadID := GetCurrentThreadId;
-  for I := 0 to Length(FIoThreads) - 1 do
-    begin
-      if (FIoThreads[I].ThreadID = LCurrentThreadID) then
-          raise ECrossSocket.Create('Cannot call StopLoop from an I/O thread!');
-
-      while FIoThreads[I].IO_Is_Busy do
-          Check_Soft_Thread_Synchronize(10, False);
-      FreeAndNil(FIoThreads[I]);
-    end;
-  FIoThreads := nil;
+  Stop_Io_Threads(FIoThreads);
 
   CloseHandle(FIocpHandle);
 end;
@@ -480,6 +532,18 @@ end;
   * Connect – use ConnectEx (or fallback) with overlapped I/O.
 }
 procedure TIocpCrossSocket.Connect(const AHost: SystemString; APort: Word;
+  const ACallback: TProc_ICrossConnection_Boolean);
+begin
+  Connect_From(AHost, APort, '', ACallback);
+end;
+
+{ *
+  * Connect_From - ConnectEx with an optional explicit source address.
+  * Distinct source addresses multiply the usable ephemeral port space, which
+  * is what makes a 100k connection load test possible from one host.
+}
+procedure TIocpCrossSocket.Connect_From(const AHost: SystemString; APort: Word;
+  const ALocalHost: SystemString;
   const ACallback: TProc_ICrossConnection_Boolean);
 var
   LHints: TRawAddrInfo;
@@ -493,11 +557,13 @@ var
   end;
 
   function _Connect(ASocket: THandle; AAddr: PRawAddrInfo): Boolean;
+    { Per-address failure: close the socket and report nothing. The outer loop
+      may still succeed with the next address, and it is the only place that
+      emits the single failure callback - reporting here as well made one
+      failed connect fire the callback twice. }
     procedure _Failed2;
     begin
       TSocketAPI.CloseSocket(ASocket);
-      if Assigned(ACallback) then
-          ACallback(nil, False);
     end;
 
   var
@@ -505,7 +571,12 @@ var
     LPerIoData: PPerIoData;
     LBytes: Cardinal;
   begin
-    // Bind to a temporary local address
+    // Bind to the requested source address, or to a temporary local one
+    if (ALocalHost <> '') and (not _Bind_Local(ASocket, ALocalHost, AAddr.ai_family)) then
+      begin
+        _Failed2;
+        Exit(False);
+      end;
     LSockAddr.AddrLen := AAddr.ai_addrlen;
     Move(AAddr.ai_addr^, LSockAddr.Addr, AAddr.ai_addrlen);
     if (AAddr.ai_family = AF_INET6) then
@@ -518,7 +589,8 @@ var
         LSockAddr.Addr.sin_addr.S_addr := INADDR_ANY;
         LSockAddr.Addr.sin_port := 0;
       end;
-    if (TSocketAPI.Bind(ASocket, @LSockAddr.Addr, LSockAddr.AddrLen) < 0) then
+    // The generic bind is only needed when no explicit source address was given.
+    if (ALocalHost = '') and (TSocketAPI.Bind(ASocket, @LSockAddr.Addr, LSockAddr.AddrLen) < 0) then
       begin
         _Failed2;
         Exit(False);
@@ -584,13 +656,13 @@ begin
   _Failed1;
 end;
 
-function TIocpCrossSocket.CreateConnection(AOwner: ICrossSocket;
+function TIocpCrossSocket.CreateConnection(AOwner: TAbstractCrossSocket;
   AClientSocket: THandle; AConnectType: TConnectType): ICrossConnection;
 begin
   Result := TIocpConnection.Create(AOwner, AClientSocket, AConnectType);
 end;
 
-function TIocpCrossSocket.CreateListen(AOwner: ICrossSocket;
+function TIocpCrossSocket.CreateListen(AOwner: TAbstractCrossSocket;
   AListenSocket: THandle; AFamily, ASockType, AProtocol: Integer): ICrossListen;
 begin
   Result := TIocpListen.Create(AOwner, AListenSocket, AFamily, ASockType, AProtocol);
@@ -610,11 +682,17 @@ var
 
   procedure _Failed;
   begin
-    if (LListen <> nil) then
-        LListen.Close;
+    // Only this attempt's socket may be closed here. One Listen call walks every
+    // address family the resolver returned, so a family that fails later must not
+    // tear down a listener that an earlier family already created - doing that is
+    // what left an established listener unregistered (ListensCount=0) and leaked
+    // one handle per call. The listen object owns its socket once it exists, and
+    // that ownership is transferred by clearing LListenSocket at creation.
+    if (LListenSocket <> INVALID_SOCKET) then
+        TSocketAPI.CloseSocket(LListenSocket);
 
     if Assigned(ACallback) then
-        ACallback(LListen, False);
+        ACallback(nil, False);
   end;
 
   procedure _Success;
@@ -627,6 +705,7 @@ var
 
 begin
   LListen := nil;
+  LListenSocket := INVALID_SOCKET;
   FillChar(LHints, SizeOf(TRawAddrInfo), 0);
 
   LHints.ai_flags := AI_PASSIVE;
@@ -647,6 +726,7 @@ begin
   try
     while (LAddrInfo <> nil) do
       begin
+        LListen := nil;
         LListenSocket := WSASocket(LAddrInfo.ai_family, LAddrInfo.ai_socktype,
           LAddrInfo.ai_protocol, nil, 0, WSA_FLAG_OVERLAPPED);
         if (LListenSocket = INVALID_SOCKET) then
@@ -664,7 +744,7 @@ begin
             TSocketAPI.SetSockOpt<Integer>(LListenSocket, IPPROTO_IPV6, IPV6_V6ONLY, 1);
 
         if (TSocketAPI.Bind(LListenSocket, LAddrInfo.ai_addr, LAddrInfo.ai_addrlen) < 0)
-          or (TSocketAPI.Listen(LListenSocket) < 0) then
+          or (TSocketAPI.Listen(LListenSocket, C_Cross_Listen_Backlog) < 0) then
           begin
 {$IFDEF DEBUG}
             _LogLastOsError('TIocpCrossSocket.Listen.Bind');
@@ -675,18 +755,24 @@ begin
 
         LListen := CreateListen(Self, LListenSocket, LAddrInfo.ai_family,
           LAddrInfo.ai_socktype, LAddrInfo.ai_protocol);
-
-        if (CreateIoCompletionPort(LListenSocket, FIocpHandle, ULONG_PTR(LListenSocket), 0) = 0) then
+        // the listen object now owns the socket; from here on the raw handle is
+        // cleared so _Failed cannot close a socket that is still serving
+        if (CreateIoCompletionPort(LListen.Socket, FIocpHandle, ULONG_PTR(LListen.Socket), 0) = 0) then
           begin
 {$IFDEF DEBUG}
             _LogLastOsError('TIocpCrossSocket.Listen.CreateIoCompletionPort');
 {$ENDIF}
+            LListenSocket := INVALID_SOCKET;
+            LListen.Close;
             _Failed;
             Exit;
           end;
+        LListenSocket := INVALID_SOCKET;
 
-        // Post one AcceptEx per I/O thread to allow load balancing
-        for I := 1 to GetIoThreads do
+        // Keep a deep accept pipeline running: one AcceptEx per completion is
+        // not enough to drain a connect storm, the kernel backlog overflows
+        // and the surplus connects are reset by the stack.
+        for I := 1 to FAcceptDepth do
             _NewAccept(LListen);
 
         _Success;
@@ -735,16 +821,17 @@ end;
 { *
   * ProcessIoEvent – main loop: wait for completion, dispatch by action.
 }
-function TIocpCrossSocket.ProcessIoEvent: Boolean;
+function TIocpCrossSocket._ProcessIo(ATimeout: Cardinal): Boolean;
 var
   LBytes: Cardinal;
   LSocket: THandle;
   LPerIoData: PPerIoData;
+  LErr: Cardinal;
 {$IFDEF DEBUG}
   LErrNo: Cardinal;
 {$ENDIF}
 begin
-  if not GetQueuedCompletionStatus(FIocpHandle, LBytes, ULONG_PTR(LSocket), POverlapped(LPerIoData), INFINITE) then
+  if not GetQueuedCompletionStatus(FIocpHandle, LBytes, ULONG_PTR(LSocket), POverlapped(LPerIoData), ATimeout) then
     begin
       if (LPerIoData = nil) then
         begin
@@ -763,7 +850,18 @@ begin
           begin
             if (LPerIoData.Action = ioAccept) then
               begin
-                if (GetLastError <> WSA_OPERATION_ABORTED) then
+                { *
+                  * 失败的 AcceptEx 一定要先关掉它独占的那个 socket：
+                  * 这条路上 LPerIoData.Socket 是 _NewAccept 新建、只在这里
+                  * 才有引用的句柄，漏掉就是每个待投递连接漏一个句柄。
+                  * 监听已经关掉时更不能重投 —— 否则会在死 socket 上
+                  * 无限续投，每次又多一个新句柄（实测每轮 +64）。
+                }
+                LErr := GetLastError;
+                if (LPerIoData.Socket <> 0) then
+                    TSocketAPI.CloseSocket(LPerIoData.Socket);
+                if (LErr <> WSA_OPERATION_ABORTED) and Assigned(LPerIoData.CrossData)
+                  and (LPerIoData.CrossData.IsClosed = False) then
                     _NewAccept(LPerIoData.CrossData as ICrossListen);
               end
             else
@@ -812,7 +910,25 @@ begin
   Result := True;
 end;
 
+function TIocpCrossSocket.ProcessIoEvent: Boolean;
+begin
+  Result := _ProcessIo(INFINITE);
+end;
+
+{ *
+  * _Drain_Pending_Io – 收尾阶段把已经排队的完成包全部吃掉。
+  * 关闭 socket 时内核会把挂起的 overlapped I/O 以"已中止"形式回投，
+  * 没人取走的完成包会一直握着每连接的 I/O 数据（其中持有连接接口），
+  * 实测 500 连接每轮漏 60~100 个连接对象、堆 +100 KB。
+}
+procedure TIocpCrossSocket._Drain_Pending_Io(AMaxMs: Integer);
+var
+  LStart: Cardinal;
+begin
+  LStart := GetTickCount;
+  while Cardinal(GetTickCount - LStart) < Cardinal(AMaxMs) do
+      _ProcessIo(10);
+end;
 {$ENDIF MSWINDOWS}
 
 end.
- 

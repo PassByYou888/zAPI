@@ -306,4 +306,3 @@ initialization
 RegisterC40('Pascal_Rewrite', TC40_Pascal_Rewrite_Service, nil);
 
 end.
- 

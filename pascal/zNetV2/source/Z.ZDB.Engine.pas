@@ -76,10 +76,10 @@ type
   // Base Data Struct: DFE (Data Format Exchange) container.
   TDBEngineDF = class(TDFE)
   protected
-    FDBStorePos: Int64; // Persistent position in the database ¨C assigned by TDBStore when loaded or saved.
-    dbEng: TDBStore; // Owning database engine ¨C assigned by TDBStore when loaded.
-    CreateTime, ModificationTime: TDateTime; // Timestamps ¨C copied from cache stream.
-    MemoryUsed: nativeUInt; // Memory footprint (for cache management) ¨C calculated during load.
+    FDBStorePos: Int64; // Persistent position in the database ï¿½C assigned by TDBStore when loaded or saved.
+    dbEng: TDBStore; // Owning database engine ï¿½C assigned by TDBStore when loaded.
+    CreateTime, ModificationTime: TDateTime; // Timestamps ï¿½C copied from cache stream.
+    MemoryUsed: nativeUInt; // Memory footprint (for cache management) ï¿½C calculated during load.
   public
     constructor Create;
     procedure Save; // Writes the current content back to the database at its StorePos.
@@ -91,10 +91,10 @@ type
   // Base Data Struct: Variant list (key-value with variant values).
   TDBEngineVL = class(THashVariantList)
   protected
-    FDBStorePos: Int64; // Persistent position ¨C assigned by TDBStore.
-    dbEng: TDBStore; // Owning engine ¨C assigned by TDBStore.
-    CreateTime, ModificationTime: TDateTime; // Timestamps ¨C from cache.
-    MemoryUsed: nativeUInt; // Memory used ¨C calculated.
+    FDBStorePos: Int64; // Persistent position ï¿½C assigned by TDBStore.
+    dbEng: TDBStore; // Owning engine ï¿½C assigned by TDBStore.
+    CreateTime, ModificationTime: TDateTime; // Timestamps ï¿½C from cache.
+    MemoryUsed: nativeUInt; // Memory used ï¿½C calculated.
   public
     constructor Create;
     procedure Save; // Persist changes.
@@ -106,10 +106,10 @@ type
   // Base Data Struct: String hash list (key-value with string values).
   TDBEngineVT = class(THashStringList)
   protected
-    FDBStorePos: Int64; // Persistent position ¨C assigned by TDBStore.
-    dbEng: TDBStore; // Owning engine ¨C assigned by TDBStore.
-    CreateTime, ModificationTime: TDateTime; // Timestamps ¨C from cache.
-    MemoryUsed: nativeUInt; // Memory used ¨C calculated.
+    FDBStorePos: Int64; // Persistent position ï¿½C assigned by TDBStore.
+    dbEng: TDBStore; // Owning engine ï¿½C assigned by TDBStore.
+    CreateTime, ModificationTime: TDateTime; // Timestamps ï¿½C from cache.
+    MemoryUsed: nativeUInt; // Memory used ï¿½C calculated.
   public
     constructor Create;
     procedure Save; // Persist changes.
@@ -121,10 +121,10 @@ type
   // Base Data Struct: Sectioned text data (like INI).
   TDBEngineTE = class(TSectionTextData)
   protected
-    FDBStorePos: Int64; // Persistent position ¨C assigned by TDBStore.
-    dbEng: TDBStore; // Owning engine ¨C assigned by TDBStore.
-    CreateTime, ModificationTime: TDateTime; // Timestamps ¨C from cache.
-    MemoryUsed: nativeUInt; // Memory used ¨C calculated.
+    FDBStorePos: Int64; // Persistent position ï¿½C assigned by TDBStore.
+    dbEng: TDBStore; // Owning engine ï¿½C assigned by TDBStore.
+    CreateTime, ModificationTime: TDateTime; // Timestamps ï¿½C from cache.
+    MemoryUsed: nativeUInt; // Memory used ï¿½C calculated.
   public
     constructor Create;
     procedure Save; // Persist changes.
@@ -136,10 +136,10 @@ type
   // Base Data Struct: JSON object.
   TDBEngineJson = class(TZ_JsonObject)
   protected
-    FDBStorePos: Int64; // Persistent position ¨C assigned by TDBStore.
-    dbEng: TDBStore; // Owning engine ¨C assigned by TDBStore.
-    CreateTime, ModificationTime: TDateTime; // Timestamps ¨C from cache.
-    MemoryUsed: nativeUInt; // Memory used ¨C calculated.
+    FDBStorePos: Int64; // Persistent position ï¿½C assigned by TDBStore.
+    dbEng: TDBStore; // Owning engine ï¿½C assigned by TDBStore.
+    CreateTime, ModificationTime: TDateTime; // Timestamps ï¿½C from cache.
+    MemoryUsed: nativeUInt; // Memory used ï¿½C calculated.
   public
     constructor Create;
     procedure Save; // Persist changes.
@@ -151,12 +151,12 @@ type
   // Base Data Struct: Pascal string (text blob).
   TDBEnginePascalString = class(TCore_Object_Intermediate)
   protected
-    FDBStorePos: Int64; // Persistent position ¨C assigned by TDBStore.
-    dbEng: TDBStore; // Owning engine ¨C assigned by TDBStore.
-    CreateTime, ModificationTime: TDateTime; // Timestamps ¨C from cache.
-    MemoryUsed: nativeUInt; // Memory used ¨C calculated.
+    FDBStorePos: Int64; // Persistent position ï¿½C assigned by TDBStore.
+    dbEng: TDBStore; // Owning engine ï¿½C assigned by TDBStore.
+    CreateTime, ModificationTime: TDateTime; // Timestamps ï¿½C from cache.
+    MemoryUsed: nativeUInt; // Memory used ï¿½C calculated.
   public
-    hash: THash; // Hash of the string ¨C computed on load/assign.
+    hash: THash; // Hash of the string ï¿½C computed on load/assign.
     Buff: TPascalString; // The actual string data.
 
     constructor Create;
@@ -177,7 +177,7 @@ type
   // Collection of TDBEngineDF objects (in-memory list).
   TDBListDF = class(TCore_Object_Intermediate)
   protected
-    FHashListBuff: TCore_ListForObj; // Internal list of objects ¨C created by constructor.
+    FHashListBuff: TCore_ListForObj; // Internal list of objects ï¿½C created by constructor.
   public
     constructor Create;
     destructor Destroy; override;
@@ -199,7 +199,7 @@ type
   // Collection of TDBEngineVL objects.
   TDBListVL = class(TCore_Object_Intermediate)
   protected
-    FHashListBuff: TCore_ListForObj; // Internal list ¨C created by constructor.
+    FHashListBuff: TCore_ListForObj; // Internal list ï¿½C created by constructor.
     procedure do_ImportCSV(const sour: TPascalString; const king, Data: TArrayPascalString);
   public
     constructor Create;
@@ -229,7 +229,7 @@ type
   // Collection of TDBEngineVT objects.
   TDBListVT = class(TCore_Object_Intermediate)
   protected
-    FHashListBuff: TCore_ListForObj; // Internal list ¨C created by constructor.
+    FHashListBuff: TCore_ListForObj; // Internal list ï¿½C created by constructor.
     procedure do_ImportCSV(const sour: TPascalString; const king, Data: TArrayPascalString);
   public
     constructor Create;
@@ -259,7 +259,7 @@ type
   // Collection of TDBEngineTE objects.
   TDBListTE = class(TCore_Object_Intermediate)
   protected
-    FHashListBuff: TCore_ListForObj; // Internal list ¨C created by constructor.
+    FHashListBuff: TCore_ListForObj; // Internal list ï¿½C created by constructor.
   public
     constructor Create;
     destructor Destroy; override;
@@ -280,7 +280,7 @@ type
   // Collection of TDBEngineJson objects.
   TDBListJson = class(TCore_Object_Intermediate)
   protected
-    FHashListBuff: TCore_ListForObj; // Internal list ¨C created by constructor.
+    FHashListBuff: TCore_ListForObj; // Internal list ï¿½C created by constructor.
     procedure do_ImportCSV(const sour: TPascalString; const king, Data: TArrayPascalString);
   public
     constructor Create;
@@ -305,7 +305,7 @@ type
   // Collection of TDBEnginePascalString objects.
   TDBListPascalString = class(TCore_Object_Intermediate)
   protected
-    FHashListBuff: TCore_ListForObj; // Internal list ¨C created by constructor.
+    FHashListBuff: TCore_ListForObj; // Internal list ï¿½C created by constructor.
   public
     constructor Create;
     destructor Destroy; override;
@@ -332,13 +332,13 @@ type
 
   // Query state record used during iteration.
   TQueryState = record
-    Eng: TDBStore; // Database engine ¨C set by QueryFirst/Last.
-    StorePos: Int64; // Current item's store position ¨C set by query methods.
-    QueryHnd: PHeader; // Pointer to header of current item ¨C must be provided by caller.
-    index: NativeInt; // Index in the sequence (0-based) ¨C maintained by query task.
-    TaskTag: SystemString; // User tag for identifying query ¨C set by task.
-    deltaTime, NewTime: TTimeTick; // Timing info ¨C set by query task.
-    Aborted: Boolean; // If True, stops further processing ¨C can be set by user callback.
+    Eng: TDBStore; // Database engine ï¿½C set by QueryFirst/Last.
+    StorePos: Int64; // Current item's store position ï¿½C set by query methods.
+    QueryHnd: PHeader; // Pointer to header of current item ï¿½C must be provided by caller.
+    index: NativeInt; // Index in the sequence (0-based) ï¿½C maintained by query task.
+    TaskTag: SystemString; // User tag for identifying query ï¿½C set by task.
+    deltaTime, NewTime: TTimeTick; // Timing info ï¿½C set by query task.
+    Aborted: Boolean; // If True, stops further processing ï¿½C can be set by user callback.
     property dbEng: TDBStore read Eng;
 
     function ID: Cardinal; // Returns the UserProperty (data type ID) of current item.
@@ -378,17 +378,17 @@ type
   // A single query task (iteration) that can run in background thread.
   TQueryTask = class(TCore_Object_Intermediate)
   protected
-    FDBEng: TDBStore; // Target database ¨C assigned by Query method.
-    FInited: Boolean; // True after first item fetched ¨C set by ProcessQuery.
-    FReverse: Boolean; // Direction: True = reverse, False = forward ¨C set by Query method.
+    FDBEng: TDBStore; // Target database ï¿½C assigned by Query method.
+    FInited: Boolean; // True after first item fetched ï¿½C set by ProcessQuery.
+    FReverse: Boolean; // Direction: True = reverse, False = forward ï¿½C set by Query method.
     FItmSrHnd: THeader; // Internal header for iteration.
-    FState: TQueryState; // Current query state ¨C updated during processing.
-    FTriggerTime: TTimeTick; // Start time of query ¨C set by ProcessQuery.
-    FTaskTag: SystemString; // User tag ¨C set by Query method.
-    FLastTime: TTimeTick; // Last processed time ¨C for timing.
-    FStoped, FPaused: Boolean; // Control flags ¨C set by stop/Pause/Play.
-    FProcessQueryDone: Boolean; // True when query finished ¨C set by ProcessQuery.
-    FSyncTrigger: Boolean; // If True, synchronizes callbacks with main thread ¨C default True.
+    FState: TQueryState; // Current query state ï¿½C updated during processing.
+    FTriggerTime: TTimeTick; // Start time of query ï¿½C set by ProcessQuery.
+    FTaskTag: SystemString; // User tag ï¿½C set by Query method.
+    FLastTime: TTimeTick; // Last processed time ï¿½C for timing.
+    FStoped, FPaused: Boolean; // Control flags ï¿½C set by stop/Pause/Play.
+    FProcessQueryDone: Boolean; // True when query finished ï¿½C set by ProcessQuery.
+    FSyncTrigger: Boolean; // If True, synchronizes callbacks with main thread ï¿½C default True.
     FOnQuery_C: TQuery_C; // User callback for each item.
     FOnQuery_M: TQuery_M;
     FOnQuery_P: TQuery_P;
@@ -420,12 +420,12 @@ type
   // Background thread that processes query tasks and removal requests.
   TQueryThread = class(TCore_Thread)
   public
-    StoreEngine: TDBStore; // Owning database ¨C set by constructor.
-    Activted: Boolean; // True while thread runs ¨C set by constructor.
-    Paused: Boolean; // Thread paused when no work ¨C set by thread.
-    PausedIdleTime: Double; // Idle time in seconds ¨C used for cache annealing.
-    RemoveQueue, RemoveCompletedQueue: TInt64HashPointerList; // Queues for deletion requests ¨C created by constructor.
-    PickedQueryQueue: TCore_ListForObj; // Snapshot of query queue ¨C used internally.
+    StoreEngine: TDBStore; // Owning database ï¿½C set by constructor.
+    Activted: Boolean; // True while thread runs ï¿½C set by constructor.
+    Paused: Boolean; // Thread paused when no work ï¿½C set by thread.
+    PausedIdleTime: Double; // Idle time in seconds ï¿½C used for cache annealing.
+    RemoveQueue, RemoveCompletedQueue: TInt64HashPointerList; // Queues for deletion requests ï¿½C created by constructor.
+    PickedQueryQueue: TCore_ListForObj; // Snapshot of query queue ï¿½C used internally.
 
     procedure PickQueryQueue; // Copies current query queue to snapshot.
     procedure AsyncQuery; // Processes one round of queries and removals.
@@ -461,12 +461,12 @@ type
   // Cached stream representation of a stored item.
   TDBCacheStream64 = class(TMS64)
   private
-    OwnerEng: TDBStore; // Owning database ¨C set by GetCacheStream.
-    OwnerCache: TInt64HashObjectList; // Cache list (FStreamCache) ¨C set by GetCacheStream.
-    ID: Cardinal; // Data type ID ¨C copied from header.
-    CreateTime, ModificationTime: TDateTime; // Timestamps ¨C copied from item.
-    StorePos: Int64; // Store position ¨C set by GetCacheStream.
-    UsedMemorySize: NativeInt; // Memory used ¨C set on creation.
+    OwnerEng: TDBStore; // Owning database ï¿½C set by GetCacheStream.
+    OwnerCache: TInt64HashObjectList; // Cache list (FStreamCache) ï¿½C set by GetCacheStream.
+    ID: Cardinal; // Data type ID ï¿½C copied from header.
+    CreateTime, ModificationTime: TDateTime; // Timestamps ï¿½C copied from item.
+    StorePos: Int64; // Store position ï¿½C set by GetCacheStream.
+    UsedMemorySize: NativeInt; // Memory used ï¿½C set on creation.
   public
     constructor Create;
     destructor Destroy; override;
@@ -477,36 +477,36 @@ type
   // Main database engine class.
   TDBStore = class(TCore_InterfacedObject_Intermediate)
   protected
-    FDBEngine: TObjectDataManagerOfCache; // Underlying ZDB engine ¨C created by constructors.
-    FStoreFieldPos: Int64; // Field position of '/Store' ¨C set by ReadHeaderInfo.
-    FCount: Int64; // Number of items ¨C set by ReadHeaderInfo.
-    FQueryQueue: TCore_ListForObj; // List of active TQueryTask objects ¨C created by constructor.
-    FQueryThread: TQueryThread; // Background thread ¨C created by constructor.
-    FQueryThreadTerminate: Boolean; // True after thread finished ¨C set by ThreadFreeEvent.
-    FQueryThreadLastActivtedTime: TDateTime; // Last time thread was active ¨C updated by thread.
-    FNotifyIntf: IDBStoreBaseNotify; // Notification interface ¨C can be assigned by user.
-    FCache: TInt64HashObjectList; // Instance cache (decoded objects) ¨C created by constructor.
-    FStreamCache: TInt64HashObjectList; // Stream cache (raw data) ¨C created by constructor.
-    FUsedInstanceCacheMemory: Int64; // Current memory used by instance cache ¨C updated by ProcessNewInstanceCache/InstanceCacheObjectFreeProc.
-    FCacheStyle: TCacheStyle; // Cache policy ¨C set by user (default csAutomation).
-    FCacheAnnealingTime: Double; // Idle time in seconds before cache cleanup ¨C set by user (default 15.0).
-    FMinimizeCacheMemorySize: Int64; // Minimum instance cache size ¨C set by default/constructor.
-    FMaximumCacheMemorySize: Int64; // Maximum instance cache size ¨C set by default/constructor.
-    FMinimizeStreamCacheMemorySize: Int64; // Minimum stream cache size ¨C set by default.
-    FMaximumStreamCacheMemorySize: Int64; // Maximum stream cache size ¨C set by default.
-    FUsedStreamCacheMemory: Int64; // Current stream cache memory used ¨C updated by ProcessNewStreamCache/StreamCacheObjectFreeProc.
-    FMinimizeCacheOfFileSize: Int64; // File size threshold below which caching is always allowed ¨C set by default (16 MB).
-    FCacheAnnealingState: SystemString; // Status string for cache ¨C updated by thread.
-    FResultDF: TDBEngineDF; // Reusable DFE object (when caching disabled) ¨C created by constructor.
+    FDBEngine: TObjectDataManagerOfCache; // Underlying ZDB engine ï¿½C created by constructors.
+    FStoreFieldPos: Int64; // Field position of '/Store' ï¿½C set by ReadHeaderInfo.
+    FCount: Int64; // Number of items ï¿½C set by ReadHeaderInfo.
+    FQueryQueue: TCore_ListForObj; // List of active TQueryTask objects ï¿½C created by constructor.
+    FQueryThread: TQueryThread; // Background thread ï¿½C created by constructor.
+    FQueryThreadTerminate: Boolean; // True after thread finished ï¿½C set by ThreadFreeEvent.
+    FQueryThreadLastActivtedTime: TDateTime; // Last time thread was active ï¿½C updated by thread.
+    FNotifyIntf: IDBStoreBaseNotify; // Notification interface ï¿½C can be assigned by user.
+    FCache: TInt64HashObjectList; // Instance cache (decoded objects) ï¿½C created by constructor.
+    FStreamCache: TInt64HashObjectList; // Stream cache (raw data) ï¿½C created by constructor.
+    FUsedInstanceCacheMemory: Int64; // Current memory used by instance cache ï¿½C updated by ProcessNewInstanceCache/InstanceCacheObjectFreeProc.
+    FCacheStyle: TCacheStyle; // Cache policy ï¿½C set by user (default csAutomation).
+    FCacheAnnealingTime: Double; // Idle time in seconds before cache cleanup ï¿½C set by user (default 15.0).
+    FMinimizeCacheMemorySize: Int64; // Minimum instance cache size ï¿½C set by default/constructor.
+    FMaximumCacheMemorySize: Int64; // Maximum instance cache size ï¿½C set by default/constructor.
+    FMinimizeStreamCacheMemorySize: Int64; // Minimum stream cache size ï¿½C set by default.
+    FMaximumStreamCacheMemorySize: Int64; // Maximum stream cache size ï¿½C set by default.
+    FUsedStreamCacheMemory: Int64; // Current stream cache memory used ï¿½C updated by ProcessNewStreamCache/StreamCacheObjectFreeProc.
+    FMinimizeCacheOfFileSize: Int64; // File size threshold below which caching is always allowed ï¿½C set by default (16 MB).
+    FCacheAnnealingState: SystemString; // Status string for cache ï¿½C updated by thread.
+    FResultDF: TDBEngineDF; // Reusable DFE object (when caching disabled) ï¿½C created by constructor.
     FResultVL: TDBEngineVL; // Reusable VL object.
     FResultVT: TDBEngineVT; // Reusable VT object.
     FResultTE: TDBEngineTE; // Reusable TE object.
     FResultJson: TDBEngineJson; // Reusable Json object.
     FResultPascalString: TDBEnginePascalString; // Reusable PascalString object.
     // user define
-    FUserPointer: Pointer; // Free user pointer ¨C can be set by user.
-    FUserObject: TCore_Object; // Free user object ¨C can be set by user.
-    FUserString: SystemString; // Free user string ¨C can be set by user.
+    FUserPointer: Pointer; // Free user pointer ï¿½C can be set by user.
+    FUserObject: TCore_Object; // Free user object ï¿½C can be set by user.
+    FUserString: SystemString; // Free user string ï¿½C can be set by user.
   protected
     procedure ReadHeaderInfo; // Reads /Store field and FCount.
     procedure ThreadFreeEvent; // Called when query thread terminates.
@@ -517,7 +517,7 @@ type
     procedure ProcessNewStreamCache(M: TDBCacheStream64); // Adds stream to stream cache.
     function Internal_DeleteData(const StorePos: Int64): Boolean; // Low-level deletion.
   public
-    // Constructors ¨C open or create database from file or memory.
+    // Constructors ï¿½C open or create database from file or memory.
     constructor Create(dbFile: SystemString; OnlyRead: Boolean);
     constructor CreateMemory(DBMemory: TMS64; OnlyRead: Boolean);
     constructor CreateNew(dbFile: SystemString);
@@ -1098,10 +1098,10 @@ begin
         end
       else if ((n.Exists(':')) or (n.Exists('='))) and (not CharIn(n.First, [':', '='])) then
         begin
-          TextName := umlGetFirstStr_Discontinuity(n, ':=');
+          TextName := umlGetFirstStr___(n, ':=');
           if TextName.Len > 0 then
             begin
-              TextValue := umlDeleteFirstStr_Discontinuity(n, ':=');
+              TextValue := umlDeleteFirstStr___(n, ':=');
               VL[TextName.Text] := THashVariantTextStream.StrToV(TextValue.Text);
             end
           else
@@ -1325,10 +1325,10 @@ begin
         end
       else if ((n.Exists(':')) or (n.Exists('='))) and (not CharIn(n.First, [':', '='])) then
         begin
-          TextName := umlGetFirstStr_Discontinuity(n, ':=');
+          TextName := umlGetFirstStr___(n, ':=');
           if TextName.Len > 0 then
             begin
-              TextValue := umlDeleteFirstStr_Discontinuity(n, ':=');
+              TextValue := umlDeleteFirstStr___(n, ':=');
               VL[TextName.Text] := THashVariantTextStream.StrToV(TextValue.Text);
             end
           else
@@ -4010,4 +4010,3 @@ DefaultMaximumStreamCacheSize := 32 * 1024 * 1024; // 32M
 finalization
 
 end.
- 

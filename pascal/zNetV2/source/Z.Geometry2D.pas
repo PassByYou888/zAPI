@@ -21,75 +21,6 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 *)
-{ ******************************************************************************
-  * Z.Geometry2D – Comprehensive 2D Geometry Library
-  *
-  * Provides a complete suite of 2D geometric primitives, algorithms,
-  * and data structures for vector math, polygon operations, triangulation,
-  * collision detection, shape analysis, and spatial organisation.
-  *
-  * ===========================================================================
-  * Core data types
-  * ===========================================================================
-  *   – TVec2           – 2D point/vector (array[0..1] of TGeoFloat)
-  *   – TRectV2         – axis‑aligned rectangle (two opposite corners)
-  *   – TLineV2         – line segment (two endpoints)
-  *   – TTriangle       – triangle (three vertices)
-  *   – TV2Rect4        – rotated rectangle (four explicit vertices)
-  *   – TV2L            – dynamic list of TVec2 with polygon operations
-  *   – TDeflectionPolygon – polygon defined in polar coordinates
-  *   – T2DPolygonGraph – polygon with holes (surround + collapses)
-  *
-  * ===========================================================================
-  * Function families
-  * ===========================================================================
-  *   1. Vector arithmetic    – Add, Sub, Mul, Div, Dot, Cross, Norm, Length
-  *   2. Geometric tests      – PointInRect, RectIntersect, CircleCollision
-  *   3. Transformations      – Rotation, Projection, Mirror, Scale
-  *   4. Polygon algorithms   – Convex hull, Spline smoothing, Vertex reduction
-  *   5. Triangulation        – Delaunay and quality mesh (using external mesh)
-  *   6. Packing & grouping   – Rectangle packing, nearest‑box clustering
-  *   7. Distance metrics     – Hausdorff distance between polygons
-  *
-  * ===========================================================================
-  * Typical usage (vector creation and arithmetic)
-  * ===========================================================================
-  *   var
-  *     a, b, c: TVec2;
-  *   begin
-  *     a := MakeVec2(1, 2);        // create a vector
-  *     b := vec2(3, 4);            // shorthand
-  *     c := Vec2Add(a, b);         // c = (4, 6)
-  *     c := Vec2Mul(a, 2);         // c = (2, 4)
-  *     if PointInRect(c, R) then ... // test point in rectangle
-  *   end;
-  *
-  * ===========================================================================
-  * Typical usage (polygon operations with TV2L)
-  * ===========================================================================
-  *   var
-  *     poly, hull: TV2L;
-  *   begin
-  *     poly := TV2L.Create;
-  *     poly.Add(0, 0);
-  *     poly.Add(10, 0);
-  *     poly.Add(5, 5);
-  *     hull := TV2L.Create;
-  *     poly.ConvexHull(hull);      // hull now contains convex hull
-  *     poly.SplineSmoothInSideClosed; // smooth the polygon
-  *   end;
-  *
-  * ===========================================================================
-  * Typical usage (rotated rectangle TV2Rect4)
-  * ===========================================================================
-  *   var
-  *     r4: TV2Rect4;
-  *   begin
-  *     r4 := TV2Rect4.Create(100, 50, 30, 20); // centre (100,50), size 30x20
-  *     r4 := r4.Rotation(45);                  // rotate 45 degrees
-  *     if r4.InHere(vec2(90, 60)) then ...     // point‑in‑rotated‑rect test
-  *   end;
-  ****************************************************************************** }
 unit Z.Geometry2D;
 
 {$DEFINE FPC_DELPHI_MODE}
@@ -1528,9 +1459,11 @@ type
   { ----------------------------------------------------------------------------
     TRectPacking – packs rectangles into a container using various strategies.
 
-    Supports dynamic, left‑to‑right, and top‑to‑bottom packing. Each item
-    carries optional user data. After building, each rectangle's position
-    is updated in‑place.
+    Supports dynamic, left‑to‑right, top‑to‑bottom and optimized packing.
+    rsOptimized runs a bounded MaxRects multi-start search (see
+    Z.Geometry.RectPacking.inc) and is substantially tighter than the legacy
+    modes. Each item carries optional user data. After building, each
+    rectangle's position is updated in‑place.
   }
   TRectPackData = record
     Rect: TRectV2;
@@ -1543,7 +1476,15 @@ type
   PRectPackData = ^TRectPackData;
   TRectPackData_List = class(TGenericsList<PRectPackData>);
 
-  TRectPacking_Style = (rsDynamic, rsL2R, rsL2R_Sorted, rsT2B, rsT2B_Sorted);
+  TRectPacking_Style = (rsDynamic, rsL2R, rsL2R_Sorted, rsT2B, rsT2B_Sorted, rsOptimized);
+
+  { Layout orientation preference for rsOptimized / Build_Optimized.
+      rpoAuto      - compact layout inside a 2:1 aspect guard (default)
+      rpoLandscape - prefer a horizontal rectangle, target width:height = 4:3
+      rpoPortrait  - prefer a vertical rectangle, target width:height = 3:4
+      rpoSquare    - prefer a near-square rectangle, target width:height = 1:1
+    Orientation never rotates items; it only selects among candidate layouts. }
+  TRectPacking_Orientation = (rpoAuto, rpoLandscape, rpoPortrait, rpoSquare);
 
   TRectPacking = class(TCore_Persistent_Intermediate)
   private
@@ -1555,6 +1496,18 @@ type
     MaxWidth, MaxHeight: TGeoFloat;
     Margins: TGeoFloat;
     UserToken: TPascalString;
+    { * rsOptimized auto-size layout preference.  rpoAuto chooses a compact
+      * layout inside a 2:1 aspect guard: candidates inside the area tolerance
+      * are preferred; if the tolerance contains no such shape, the smallest
+      * area inside the guard wins (this prevents one-row results for item
+      * counts that factor badly).  The other values select the layout whose
+      * width/height ratio is closest to 4:3, 3:4 or 1:1.  If no visually
+      * acceptable candidate exists inside OptimizedAspectTolerance, shape wins
+      * over the area tolerance and the closest target ratio is used.
+      * OptimizedAspectTolerance is a relative area slack (0.05 = 5%).
+      * Ignored by the fixed-container Build_Optimized overload. }
+    OptimizedOrientation: TRectPacking_Orientation;
+    OptimizedAspectTolerance: TGeoFloat;
 
     constructor Create;
     destructor Destroy; override;
@@ -1575,6 +1528,15 @@ type
     procedure Build_Left_To_Right(); overload;
     procedure Build_Top_To_Bottom(resort_height_: Boolean); overload;
     procedure Build_Top_To_Bottom(); overload;
+    { * MaxRects multi-start packing.  Margins is applied symmetrically around
+      * every item (cell size = item size + 2*Margins).  The overload without
+      * a container searches for a compact auto-sized result; the overload with
+      * SpaceWidth/SpaceHeight packs into a fixed container and sets error =
+      * True on items that do not fit.  Both container dimensions must be > 0;
+      * otherwise auto-size mode is selected.
+      * MaxWidth/MaxHeight report the used cell bounds, margins included. }
+    procedure Build_Optimized; overload;
+    procedure Build_Optimized(SpaceWidth, SpaceHeight: TGeoFloat); overload;
     function GetBoundsBox(): TRectV2;
   end;
 
@@ -1759,6 +1721,9 @@ function ArrayBoundRect(arry: TArrayRectV2): TRectV2; overload;
 function ArrayBoundRect(arry: TArrayV2Rect4): TRectV2; overload;
 function RectProjection(const sour, dest: TRectV2; const sour_r4: TV2R4): TV2R4; overload;
 
+procedure Test_Z_Geometry2D_Split_Run;
+procedure Test_Z_Geometry2D_Stplit_Extended;
+
 const
   XPoint: T2DPoint = (1, 0);
   YPoint: T2DPoint = (0, 1);
@@ -1789,6 +1754,8 @@ const
 
 {$I Z.Geometry.Split.Header.inc}
 {$I Z.Geometry.Split.Body.inc}
+{$I Z.Geometry.Split.Test.inc}
+
 {$IFDEF FPC}
 
 
@@ -2389,18 +2356,39 @@ function NoLoss_PointNormalize(const V: TVec2): TVec2;
 var
   f: TGeoFloat;
 begin
-  f := MaxF(V[0], V[1]);
-  Result[0] := V[0] / f;
-  Result[1] := V[1] / f;
+  { FIXED 2026: the divisor must be the largest *absolute* component.
+    MaxF(V[0], V[1]) on the signed values produced a wrong divisor as soon as
+    one component was negative, and raised a division by zero at the origin:
+      in (-100, 10) -> (-10, 1)  length 10.05, not a unit vector
+      in (-10, -20) -> (1, 2)    signs flipped, length 2.24
+      in (0, 0)     -> (NaN, NaN)
+    Using the absolute maximum keeps the original "no overflow" purpose (the
+    result never exceeds 1 in magnitude per component) and makes the negative
+    and zero cases behave like the positive one. A zero vector is returned
+    unchanged, matching PointNormalize above. }
+  f := MaxF(FAbs(V[0]), FAbs(V[1]));
+  if f = 0 then
+      Result := V
+  else
+    begin
+      Result[0] := V[0] / f;
+      Result[1] := V[1] / f;
+    end;
 end;
 
 function NoLoss_Vec2Normalize(const V: TVec2): TVec2;
 var
   f: TGeoFloat;
 begin
-  f := MaxF(V[0], V[1]);
-  Result[0] := V[0] / f;
-  Result[1] := V[1] / f;
+  { FIXED 2026: same defect and same fix as NoLoss_PointNormalize above. }
+  f := MaxF(FAbs(V[0]), FAbs(V[1]));
+  if f = 0 then
+      Result := V
+  else
+    begin
+      Result[0] := V[0] / f;
+      Result[1] := V[1] / f;
+    end;
 end;
 
 function PointLength(const V: TVec2): TGeoFloat;
@@ -2571,8 +2559,10 @@ end;
 
 function Mirror(const Rectangle: TRectV2; const Line: TLineV2): TRectV2;
 begin
+  { Both corners must be mirrored; the second corner used to be a copy of the
+    first, which collapsed the rectangle to a zero-area segment. }
   Result[0] := Mirror(Rectangle[0], Line);
-  Result[1] := Mirror(Rectangle[0], Line);
+  Result[1] := Mirror(Rectangle[1], Line);
 end;
 
 function Mirror(const Triangle: TTriangle; const Line: TLineV2): TTriangle;
@@ -2890,10 +2880,18 @@ begin
 end;
 
 function AngleDistance(const s, a: TGeoFloat): TGeoFloat;
+var
+  d: TGeoFloat;
 begin
-  Result := FAbs(s - a);
-  if Result > 180 then
-      Result := 360 - Result;
+  // Shortest unsigned difference, folded for any input range.  The one-fold
+  // version returned a negative distance once the raw difference passed 360,
+  // which silently made AngleEqual() true for headings that differ by degrees.
+  d := a - s;
+  if d > 180 then
+      d := d - 360 * Int((d + 180) / 360)
+  else if d < -180 then
+      d := d - 360 * Int((d - 180) / 360);
+  Result := FAbs(d);
 end;
 
 function PointRotation(const axis: TVec2; const Dist, Angle: TGeoFloat): TVec2;
@@ -4998,12 +4996,12 @@ end;
 
 function PointInCircle(const pt, cp: TVec2; radius: TGeoFloat): Boolean;
 begin
-  Result := (PointDistance(pt, cp) <= (radius + radius));
+  Result := (PointDistance(pt, cp) <= radius);
 end;
 
 function Vec2InCircle(const pt, cp: TVec2; radius: TGeoFloat): Boolean;
 begin
-  Result := (PointDistance(pt, cp) <= (radius + radius));
+  Result := (PointDistance(pt, cp) <= radius);
 end;
 
 function PointInTriangle(const Px, Py, x1, y1, x2, y2, x3, y3: TGeoFloat): Boolean;
@@ -11010,11 +11008,13 @@ constructor TRectPacking.Create;
 begin
   inherited Create;
   FList := TRectPackData_List.Create;
-  Style := TRectPacking_Style.rsDynamic;
+  Style := TRectPacking_Style.rsOptimized;
   MaxWidth := 0;
   MaxHeight := 0;
   Margins := 2;
   UserToken := '';
+  OptimizedOrientation := rpoAuto;
+  OptimizedAspectTolerance := 0.05;
 end;
 
 destructor TRectPacking.Destroy;
@@ -11095,6 +11095,7 @@ begin
     rsL2R_Sorted: Build_Left_To_Right(True);
     rsT2B: Build_Top_To_Bottom(False);
     rsT2B_Sorted: Build_Top_To_Bottom(True);
+    rsOptimized: Build_Optimized;
   end;
 end;
 
@@ -11296,6 +11297,7 @@ begin
       H := RectHeight(p^.Rect);
 
       p^.Rect := RectV2(X, Y, X + W, Y + H);
+      p^.error := False;
 
       MaxWidth := MaxWidth + W + Margins * 2 + 1;
       MaxHeight := umlMax(MaxHeight, H);
@@ -11391,6 +11393,7 @@ begin
       H := RectHeight(p^.Rect);
 
       p^.Rect := RectV2(X, Y, X + W, Y + H);
+      p^.error := False;
 
       MaxWidth := umlMax(MaxWidth, W);
       MaxHeight := MaxHeight + H + Margins * 2 + 1;
@@ -11402,6 +11405,8 @@ procedure TRectPacking.Build_Top_To_Bottom;
 begin
   Build_Top_To_Bottom(True);
 end;
+
+{$I Z.Geometry.RectPacking.inc}
 
 function TRectPacking.GetBoundsBox(): TRectV2;
 var
@@ -12458,4 +12463,3 @@ begin
 end;
 
 end.
- 

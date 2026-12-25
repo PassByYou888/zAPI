@@ -1,4 +1,4 @@
-﻿(*
+(*
 MIT License
 
 Copyright (c) 2026 by.LaoZhang qq600585
@@ -217,6 +217,12 @@ type
     FMoveSpeed: TGeoFloat; // Movement speed (units per second).
     FRollSpeed: TGeoFloat; // Rotation speed (degrees per second).
     FRollMoveThreshold: TGeoFloat; // Fraction of speed used during rotation.
+    { When set, the speed while rotating follows cos(crab) instead of a flat
+      threshold: a body that has to turn 90 degrees nearly stops and turns on the
+      spot, a body that is almost aligned keeps almost full speed.  Default off so
+      every existing caller keeps the old constant attenuation. }
+    FCrabSpeedFalloff: Boolean;
+    FLookAhead: TGeoFloat; // Heading look ahead distance along the path, 0 = off.
     FOperationMode: TMovementOperationMode; // Current operating mode.
     FLooped: Boolean; // If True, restart path when complete.
     FStopRollAngle: TGeoFloat; // Target angle for stop‑and‑rotate mode.
@@ -245,6 +251,14 @@ type
 
     { * Returns the last waypoint in the path. Assumes FSteps is not empty. }
     function LastStep: TMovementStepData;
+
+    { * Number of path steps currently loaded in the engine. }
+    function GetStepCount: Integer;
+
+    { * Angle from FromPos to the point that lies LookAhead units further along
+      * the remaining path, starting at step StepIndex. Used by look ahead mode
+      * to steer the nose along the path instead of at the next vertex. }
+    function CarrotAngle(const FromPos: TVec2; StepIndex: Integer): TGeoFloat;
 
   public
     constructor Create;
@@ -315,6 +329,28 @@ type
     }
     procedure Progress(const deltaTime: Double);
 
+    { * Rate limited pose turn: the one place that knows how fast a body may
+      * swing its nose.  Rotates the heading toward TargetAngle by at most
+      * RollSpeed * DeltaTime degrees, along the shortest direction, and stops
+      * exactly on the target when the step is long enough, so it can never
+      * overshoot and never takes the long way round 179 to -179.
+      *
+      * This exists for callers that own the translation themselves - a group
+      * planner that computes its own legal step, a scripted camera, a timeline
+      * animation.  Such a caller must call this instead of assigning RollAngle:
+      * a direct assignment is a pose teleport and is what makes a corner look
+      * like a flick of the head instead of a turn.  Writing RollAngle stays
+      * legal for spawning a body in a known facing (RollSpeed = 0 documents
+      * that intent), never for steering a moving one.
+      *
+      * DeltaTime <= 0 does nothing: a zero length frame cannot turn, and
+      * guessing a frame length here would make the rate depend on the caller.
+      * @param TargetAngle desired heading, in degrees, same convention as
+      *        RollAngle (0 = up / -Y, +90 = left / -X, 180 = down / +Y).
+      * @param DeltaTime seconds elapsed since the previous update.
+    }
+    procedure SteerTowards(TargetAngle: TGeoFloat; DeltaTime: Double);
+
     { * The callback interface used by the engine to communicate with the host.
       * This must be assigned before calling Start().
     }
@@ -331,6 +367,18 @@ type
 
     { * True if the engine is currently active (running). }
     property Active: Boolean read FActive;
+
+    { * Number of waypoints loaded for the current movement. }
+    property StepCount: Integer read GetStepCount;
+
+    { * Zero-based index of the next waypoint the engine is moving toward. }
+    property CurrentStepIndex: Integer read FCurrentPathStepTo;
+
+    { * True once all path translation has been consumed. }
+    property MovementDone: Boolean read FMovementDone;
+
+    { * True once the final facing angle has been reached. }
+    property RollDone: Boolean read FRollDone;
 
     { * Movement speed in units per second.
       * Default is 100 units/second.
@@ -350,6 +398,20 @@ type
       * Default is 0.5.
     }
     property RollMoveThreshold: TGeoFloat read FRollMoveThreshold write FRollMoveThreshold;
+    { Speed falls off with the crab angle while the nose is still turning. }
+    property CrabSpeedFalloff: Boolean read FCrabSpeedFalloff write FCrabSpeedFalloff;
+
+    { * Heading look ahead distance in world units. 0 (default) keeps the classic
+      * behaviour: face the incoming direction of the next waypoint, slow down
+      * while rotating and pivot on every corner.  Any positive value switches
+      * the engine to carrot steering: the body travels the exact polyline at
+      * full speed while the nose chases a point LookAhead units down the path.
+      * Because that point is continuous in arc position, the heading turns once
+      * across a corner instead of pivoting and swinging back, which is the
+      * left right wobble this property exists to remove.  The path itself is
+      * never modified, so obstacle clearance is unchanged.
+      * A value around 2-3 times MoveSpeed / 10 behaves well for ground units. }
+    property LookAhead: TGeoFloat read FLookAhead write FLookAhead;
 
     { * The current operation mode (path following or angle stopping).
       * This is set automatically by Start() overloads.
@@ -373,6 +435,23 @@ implementation
 
 uses Z.Geometry3D;
 
+const
+  // Carrot steering only runs at full speed once the nose is this close to the
+  // look ahead point, in degrees.  Wider than a normal corner so a cornering
+  // body never gets throttled, narrow enough that a fresh spawn swings round
+  // before it starts moving.
+  CCarrotAlignGate = 60.0;
+  // Floor of the crab speed falloff: a body turning a full 180 degrees still
+  // creeps forward a little instead of freezing, which keeps it from stalling
+  // against a wall while it turns.
+  CCrabSpeedFloor = 0.05;
+  // Crab angle past which a turning body plants its feet instead of walking.
+  // Only used when CrabSpeedFalloff is on.  A cosine falloff keeps a shallow
+  // corner arcing, but past about 50 degrees it is still creeping fast enough
+  // to slide a body across the corner pointing a long way off its own path, so
+  // beyond this the body pivots in place for a frame instead.
+  CCornerPivotGate = 50.0;
+
 function TMovementEngine.GetPosition: TVec2;
 begin
   Result := FOnInterface.GetPosition;
@@ -391,6 +470,51 @@ end;
 procedure TMovementEngine.SetRollAngle(const Value: TGeoFloat);
 begin
   FOnInterface.SetRollAngle(Value);
+end;
+
+function TMovementEngine.GetStepCount: Integer;
+begin
+  Result := length(FSteps);
+end;
+
+function TMovementEngine.CarrotAngle(const FromPos: TVec2; StepIndex: Integer): TGeoFloat;
+var
+  i: Integer;
+  Cur, Nxt: TVec2;
+  Left, SegLen, T: TGeoFloat;
+begin
+  // Walk the remaining path from the current position, consuming arc length
+  // until the carrot distance is spent, then aim at that point.
+  Cur := FromPos;
+  Left := FLookAhead;
+  i := StepIndex;
+  while i < length(FSteps) do
+    begin
+      Nxt := FSteps[i].Position;
+      SegLen := Distance(Cur, Nxt);
+      if SegLen <= 1.0E-6 then
+        begin
+          Cur := Nxt;
+          inc(i);
+          Continue;
+        end;
+      if SegLen >= Left then
+        begin
+          T := Left / SegLen;
+          Result := CalcAngle(FromPos, Vec2(Cur[0] + (Nxt[0] - Cur[0]) * T,
+            Cur[1] + (Nxt[1] - Cur[1]) * T));
+          Exit;
+        end;
+      Left := Left - SegLen;
+      Cur := Nxt;
+      inc(i);
+    end;
+
+  // Less path left than the look ahead distance: aim at the final point.
+  if Distance(FromPos, LastStep.Position) > 1.0E-6 then
+      Result := CalcAngle(FromPos, LastStep.Position)
+  else
+      Result := GetRollAngle;
 end;
 
 function TMovementEngine.FirstStep: TMovementStepData;
@@ -414,6 +538,8 @@ begin
   FMoveSpeed := 100;
   FRollSpeed := 180;
   FRollMoveThreshold := 0.5;
+  FCrabSpeedFalloff := False;
+  FLookAhead := 0;
   FOperationMode := momMovementPath;
 
   FLooped := False;
@@ -475,6 +601,14 @@ begin
                 Position := Paths_[i]^;
                 if i > 0 then
                     Angle := CalcAngle(Paths_[i - 1]^, Paths_[i]^)
+                else if Paths_.Count > 1 then
+                    // Step 0 is the origin of the path and usually sits on the
+                    // body itself, so its own segment has zero length and
+                    // CalcAngle returns 0.  Steering toward that 0 degree value
+                    // for one frame is exactly the "nose twitch" seen when a new
+                    // target is given to a body that is already walking.  Give
+                    // step 0 the direction of the first real segment instead.
+                    Angle := CalcAngle(Paths_[0]^, Paths_[1]^)
                 else
                     Angle := CalcAngle(Position, Paths_[i]^);
                 index := i;
@@ -526,6 +660,29 @@ begin
     end;
 end;
 
+procedure TMovementEngine.SteerTowards(TargetAngle: TGeoFloat; DeltaTime: Double);
+begin
+  { A zero length frame has no time in it, so it cannot turn.  This guard is
+    load bearing: the inline code it replaced passed a zero budget straight into
+    SmoothAngle(), which treats a non positive budget as "land on the target" -
+    so any frame whose remaining time had been eaten by a segment boundary
+    teleported the nose onto the next leg.  That snap is what made every corner
+    look like a flick of the head, and it also hid the real crab angle from the
+    telemetry of every demo that followed the engine. }
+  if DeltaTime <= 0 then
+      Exit;
+  { A non positive RollSpeed is the documented "teleport the pose" case, which
+    Progress() also honours by virtue of SmoothAngle's zero budget rule.  Keep
+    one rule for both paths so a caller cannot get a different answer depending
+    on who moved the body. }
+  if FRollSpeed <= 0 then
+    begin
+      RollAngle := NormalizeDegAngle(TargetAngle);
+      Exit;
+    end;
+  RollAngle := SmoothAngle(RollAngle, TargetAngle, FRollSpeed * DeltaTime);
+end;
+
 procedure TMovementEngine.Progress(const deltaTime: Double);
 var
   CurrentDeltaTime: Double;
@@ -533,6 +690,8 @@ var
   FromV, ToV, v: TVec2;
   dt, RT: Double;
   d: TGeoFloat;
+  CrabAngle: TGeoFloat;
+  EffSpeed: TGeoFloat;
 begin
   FLastProgressDeltaTime := deltaTime;
   if FActive then
@@ -544,7 +703,7 @@ begin
           case FOperationMode of
             momStopRollAngle:
               begin
-                RollAngle := SmoothAngle(RollAngle, FStopRollAngle, deltaTime * FRollSpeed);
+                SteerTowards(FStopRollAngle, deltaTime);
                 FActive := not AngleEqual(RollAngle, FStopRollAngle);
               end;
             momMovementPath:
@@ -555,14 +714,31 @@ begin
                   begin
                     if FMovementDone and FRollDone then
                       begin
+                        // Both translation and facing are complete.  Snap to
+                        // the final waypoint so an external separation pass
+                        // cannot leave the body a fraction short of its target.
+                        Position := LastStep.Position;
                         FActive := False;
                         Break;
                       end;
 
                     if FMovementDone and not FRollDone then
                       begin
-                        RollAngle := SmoothAngle(RollAngle, LastStep.Angle, deltaTime * FRollSpeed);
-                        FRollDone := not AngleEqual(RollAngle, LastStep.Angle);
+                        // Path translation is complete; only the final facing
+                        // angle remains.  FRollDone used to be assigned the
+                        // negation of the comparison, which kept the engine
+                        // Active forever whenever the facing was already
+                        // correct.  That leaked a permanent "moving" state into
+                        // the navigation group and blocked arrival checks.
+                        SteerTowards(LastStep.Angle, deltaTime);
+                        FRollDone := AngleEqual(RollAngle, LastStep.Angle);
+                        if FRollDone then
+                          begin
+                            // Snap to the exact endpoint.  Local separation may
+                            // have displaced the body during the final frame.
+                            Position := LastStep.Position;
+                            FActive := False;
+                          end;
                         Break;
                       end;
 
@@ -584,6 +760,48 @@ begin
                     ToV := toStep.Position;
                     FMovementDone := FCurrentPathStepTo >= length(FSteps);
 
+                    if FLookAhead > 0 then
+                      begin
+                        // Carrot steering.  Translation is no longer gated on
+                        // facing the next vertex: the body keeps full speed on
+                        // the exact polyline while the nose rolls toward a point
+                        // ahead.  One monotone turn per corner, no pivot, no
+                        // crab slide, no left right correction.
+                        SteerTowards(CarrotAngle(FromV, FCurrentPathStepTo),
+                          CurrentDeltaTime);
+                        // A spawn heading that is still far from the path is not
+                        // a corner: keep the old speed attenuation there, or the
+                        // body would cover the whole first leg sideways while it
+                        // swings round.  Once the nose is on the carrot the full
+                        // speed applies, so a real corner is taken at pace.
+                        if AngleDistance(RollAngle,
+                          CarrotAngle(FromV, FCurrentPathStepTo)) >
+                          CCarrotAlignGate then
+                            dt := MovementDistanceDeltaTime(FromV, ToV,
+                              FMoveSpeed * FRollMoveThreshold)
+                        else
+                            dt := MovementDistanceDeltaTime(FromV, ToV, FMoveSpeed);
+                        if dt > CurrentDeltaTime then
+                          begin
+                            Position := MovementDistance(FromV, ToV,
+                              CurrentDeltaTime * FMoveSpeed);
+                            Break;
+                          end
+                        else
+                          begin
+                            CurrentDeltaTime := CurrentDeltaTime - dt;
+                            FromV := ToV;
+                            inc(FCurrentPathStepTo);
+                            FMovementDone := FCurrentPathStepTo >= length(FSteps);
+                            if FCurrentPathStepTo < length(FSteps) then
+                                FOnInterface.DoMovementStepChange(toStep,
+                                  FSteps[FCurrentPathStepTo]);
+                            // Let the terminal branches below settle the final
+                            // position and facing once the last step is eaten.
+                            Continue;
+                          end;
+                      end;
+
                     if (FRollDone) and (not AngleEqual(RollAngle, toStep.Angle)) then
                         FOnInterface.DoRollMovementStart;
 
@@ -591,6 +809,37 @@ begin
                         FOnInterface.DoRollMovementOver;
 
                     FRollDone := AngleEqual(RollAngle, toStep.Angle);
+
+                    { Speed while the nose is still turning.  With falloff on it
+                      follows the cosine of the crab angle, so an order that needs
+                      a 180 degree turn turns almost on the spot instead of
+                      sliding sideways at a flat 45 percent.  The threshold stays
+                      an upper bound: a caller that asked for slow turning must
+                      not get faster just because the nose is nearly aligned. }
+                    if FCrabSpeedFalloff then
+                      begin
+                        CrabAngle := AngleDistance(RollAngle, toStep.Angle);
+                        if CrabAngle > CCornerPivotGate then
+                          begin
+                            { Too far off to walk: pivot on the spot for this
+                              frame and keep the feet planted.  Without this the
+                              cosine would still let the body creep, and a slow
+                              TurnSpeed turns that creep into a visible slide
+                              across the corner - the body reaches the next leg
+                              pointing a long way off its own path.  Rotation
+                              never depends on EffSpeed, so holding translation
+                              here cannot stall the turn. }
+                            SteerTowards(toStep.Angle, CurrentDeltaTime);
+                            Break;
+                          end;
+                        EffSpeed := Cos(CrabAngle * Pi / 180.0);
+                        if EffSpeed < CCrabSpeedFloor then
+                            EffSpeed := CCrabSpeedFloor;
+                        if EffSpeed > FRollMoveThreshold then
+                            EffSpeed := FRollMoveThreshold;
+                      end
+                    else
+                        EffSpeed := FRollMoveThreshold;
 
                     if FRollDone then
                       begin
@@ -622,21 +871,21 @@ begin
 
                         if RT >= CurrentDeltaTime then
                           begin
-                            if d > CurrentDeltaTime * FMoveSpeed * FRollMoveThreshold then
+                            if d > CurrentDeltaTime * FMoveSpeed * EffSpeed then
                               begin
                                 // position vector dont cross endge
-                                v := MovementDistance(FromV, ToV, CurrentDeltaTime * FMoveSpeed * FRollMoveThreshold);
+                                v := MovementDistance(FromV, ToV, CurrentDeltaTime * FMoveSpeed * EffSpeed);
                                 Position := v;
-                                RollAngle := SmoothAngle(RollAngle, toStep.Angle, CurrentDeltaTime * FRollSpeed);
+                                SteerTowards(toStep.Angle, CurrentDeltaTime);
                                 Break;
                               end
                             else
                               begin
                                 // position vector cross endge
-                                dt := MovementDistanceDeltaTime(FromV, ToV, FMoveSpeed * FRollMoveThreshold);
+                                dt := MovementDistanceDeltaTime(FromV, ToV, FMoveSpeed * EffSpeed);
                                 v := ToV;
                                 Position := v;
-                                RollAngle := SmoothAngle(RollAngle, toStep.Angle, dt * FRollSpeed);
+                                SteerTowards(toStep.Angle, dt);
                                 CurrentDeltaTime := CurrentDeltaTime - dt;
                                 FromV := ToV;
                                 inc(FCurrentPathStepTo);
@@ -649,13 +898,13 @@ begin
                         else
                           begin
                             // preprocess roll movement speed attenuation
-                            if RT * FMoveSpeed * FRollMoveThreshold > d then
+                            if RT * FMoveSpeed * EffSpeed > d then
                               begin
                                 // position vector cross endge
-                                dt := MovementDistanceDeltaTime(FromV, ToV, FMoveSpeed * FRollMoveThreshold);
+                                dt := MovementDistanceDeltaTime(FromV, ToV, FMoveSpeed * EffSpeed);
                                 v := ToV;
                                 Position := v;
-                                RollAngle := SmoothAngle(RollAngle, toStep.Angle, dt * FRollSpeed);
+                                SteerTowards(toStep.Angle, dt);
                                 CurrentDeltaTime := CurrentDeltaTime - dt;
                                 FromV := ToV;
                                 inc(FCurrentPathStepTo);
@@ -667,8 +916,20 @@ begin
                             else
                               begin
                                 // position vector dont cross endge
-                                v := MovementDistance(FromV, ToV, RT * FMoveSpeed * FRollMoveThreshold);
+                                v := MovementDistance(FromV, ToV, RT * FMoveSpeed * EffSpeed);
                                 Position := v;
+                                { 2026-12-14 fix: FromV has to follow the body.  RT is subtracted from
+                                  CurrentDeltaTime right below, so the next loop iteration starts with a
+                                  fresh budget but the OLD segment origin; it then walks the piece we just
+                                  covered all over again and the consumed time produces no movement.
+                                  Same defect as Z.BulletMovementEngine :557-564. }
+                                FromV := v;
+                                // Not a snap: RT is exactly the time this turn
+                                // needs, and it is subtracted from the frame
+                                // below, so the heading lands on the target at
+                                // the same instant the rotation budget runs out.
+                                // Writing the endpoint avoids a float residue
+                                // that would keep AngleEqual false for ever.
                                 RollAngle := toStep.Angle;
                                 CurrentDeltaTime := CurrentDeltaTime - RT;
                               end;
@@ -687,7 +948,13 @@ begin
                   FMovementDone := False;
                   FRollDone := False;
                   FOperationMode := momMovementPath;
-                  FSteps[0].Angle := CalcAngle(Position, FSteps[0].Position);
+                  // Same rule as Start(): the first step is the origin of the
+                  // loop, so its facing must come from the first real segment.
+                  if length(FSteps) > 1 then
+                      FSteps[0].Angle := CalcAngle(FSteps[0].Position,
+                        FSteps[1].Position)
+                  else
+                      FSteps[0].Angle := CalcAngle(Position, FSteps[0].Position);
                   FOnInterface.DoLoop;
                 end
               else
@@ -705,4 +972,3 @@ begin
 end;
 
 end.
- 

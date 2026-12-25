@@ -1,4 +1,4 @@
-(*
+ï»¿(*
 MIT License
 
 Copyright (c) 2026 by.LaoZhang qq600585
@@ -22,7 +22,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 *)
 { *
-  * Z.ZDB.ItemStream_LIB ¨C Stream Interface for ZDB Items
+  * Z.ZDB.ItemStream_LIB ï¿½C Stream Interface for ZDB Items
   *
   * This unit provides a TStream descendant (TItemStream) that maps a ZDB Item
   * (file-like object) to a standard Pascal stream interface. It allows reading,
@@ -73,15 +73,15 @@ uses SysUtils, Z.Core, Classes, Z.UnicodeMixedLib, Z.ZDB.ObjectData_LIB, Z.ZDB, 
   Z.PascalStrings, Z.UPascalStrings;
 
 type
-  // TItemStream ¨C a stream class that maps a ZDB item (file) to a TCore_Stream.
+  // TItemStream ï¿½C a stream class that maps a ZDB item (file) to a TCore_Stream.
   // It allows reading, writing, and seeking on the item's data using standard stream methods.
   TItemStream = class(TCore_Stream)
   private
-    DB_Engine: TObjectDataManager; // Owning database manager ¨C set by constructor.
-    ItemHnd_Ptr: PItemHandle; // Pointer to the item handle (owned or external) ¨C set by constructor.
-    AutoFreeHnd: Boolean; // If True, frees the handle when stream is destroyed ¨C set by constructor.
+    DB_Engine: TObjectDataManager; // Owning database manager ï¿½C set by constructor.
+    ItemHnd_Ptr: PItemHandle; // Pointer to the item handle (owned or external) ï¿½C set by constructor.
+    AutoFreeHnd: Boolean; // If True, frees the handle when stream is destroyed ï¿½C set by constructor.
   protected
-    function GetSize: Int64; override; // Returns the total size of the item's data ¨C delegates to DB_Engine.ItemGetSize.
+    function GetSize: Int64; override; // Returns the total size of the item's data ï¿½C delegates to DB_Engine.ItemGetSize.
   public
     // Constructor: opens or creates an item at the given DBPath/DBItem, stores the handle internally.
     constructor Create(eng_: TObjectDataManager; DBPath, DBItem: SystemString); overload;
@@ -459,4 +459,3 @@ begin
 end;
 
 end.
- 

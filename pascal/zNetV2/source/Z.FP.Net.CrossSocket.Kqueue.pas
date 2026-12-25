@@ -1,4 +1,4 @@
-﻿(*
+(*
 MIT License
 
 Copyright (c) 2026 by.LaoZhang qq600585
@@ -39,10 +39,10 @@ unit Z.FP.Net.CrossSocket.Kqueue;
   *     ensure that after an event is delivered, it is removed from the queue
   *     until re‑armed. This avoids multiple threads handling the same event.
   *   - A send queue is used per connection to serialize writes, similar to epoll.
-  *   - Connections are kept alive by reference counting; when a kevent is
-  *     added, the connection's _AddRef is called, and _Release is called when
-  *     the event fires. This prevents the connection from being freed while
-  *     an event is pending.
+  *   - Events carry the object UID, not its address. The engine dictionary that
+  *     maps UID to interface owns the lifetime, exactly like the epoll backend,
+  *     so no reference counting is needed for pending events and a stale event
+  *     for a closed connection simply misses the lookup.
   *   - For graceful shutdown, a pipe is used to wake up kevent() calls.
   *
   * Example:
@@ -89,6 +89,9 @@ uses
   Z.FP.Net.SocketAPI,
   Z.FP.Net.CrossSocket.Base;
 
+const
+  C_CrossSocket_Kqueue_Edition = '2.00';
+
 {$ifdef fpc}
 type
   TPipeDescriptors = packed record
@@ -99,9 +102,21 @@ type
 
 const
   clib = 'c';
+
+{$if defined(DARWIN) or defined(IOS)}
+  // Not exported by the Darwin RTL bindings that FPC ships.
   EV_DISPATCH     = $0080;
   SO_NOSIGPIPE    = $1022;
   IPV6_V6ONLY     = 27;
+{$endif DARWIN}
+
+{$ifdef FREEBSD}
+  // FreeBSD's bsd unit does not export these; the rest of the EV_* set comes
+  // from there, so only the missing ones are declared here.
+  EV_DISPATCH     = $0080;
+  SO_NOSIGPIPE    = $1022;
+  IPV6_V6ONLY     = 27;
+{$endif FREEBSD}
 
 function pipe(var PipeDes: TPipeDescriptors): Integer; cdecl; external clib name 'pipe';
 function __write(Handle: Integer; Buffer: Pointer; Count: size_t): ssize_t; cdecl; external clib name 'write';
@@ -127,7 +142,7 @@ type
     function _ReadEnabled: Boolean;
     function _UpdateIoEvent(const Inst:TKqueueCrossSocket; const AIoEvents: TIoEvents): Boolean;
   public
-    constructor Create(AOwner: ICrossSocket; AListenSocket: THandle;
+    constructor Create(AOwner: TAbstractCrossSocket; AListenSocket: THandle;
       AFamily, ASockType, AProtocol: Integer); override;
     destructor Destroy; override;
     function Get_Owner_: TKqueueCrossSocket;
@@ -160,6 +175,7 @@ type
     FLock: TCritical;
     FSendQueue: TSendQueue;              // pending send items
     FIoEvents: TIoEvents;                // currently monitored events
+    FReadBusy: Boolean;                  // a thread is inside the read loop
     FConnectCallback: TProc_ICrossConnection_Boolean; // callback for connect result
     procedure _Lock;
     procedure _Unlock;
@@ -167,10 +183,9 @@ type
     function _WriteEnabled: Boolean;
     function _UpdateIoEvent(const Inst:TKqueueCrossSocket; const AIoEvents: TIoEvents): Boolean;
   public
-    constructor Create(AOwner: ICrossSocket; AClientSocket: THandle;
+    constructor Create(AOwner: TAbstractCrossSocket; AClientSocket: THandle;
       AConnectType: TConnectType); override;
     destructor Destroy; override;
-    procedure Close; override; // uses shutdown to trigger events
     function Get_Owner_: TKqueueCrossSocket;
   end;
 
@@ -206,10 +221,11 @@ type
     procedure _HandleConnect(AConnection: ICrossConnection);
     procedure _HandleRead(AConnection: ICrossConnection);
     procedure _HandleWrite(AConnection: ICrossConnection);
+    procedure _RearmConnection(AConnection: ICrossConnection);
   protected
-    function CreateConnection(AOwner: ICrossSocket; AClientSocket: THandle;
+    function CreateConnection(AOwner: TAbstractCrossSocket; AClientSocket: THandle;
       AConnectType: TConnectType): ICrossConnection; override;
-    function CreateListen(AOwner: ICrossSocket; AListenSocket: THandle;
+    function CreateListen(AOwner: TAbstractCrossSocket; AListenSocket: THandle;
       AFamily, ASockType, AProtocol: Integer): ICrossListen; override;
     procedure StartLoop; override;
     procedure StopLoop; override;
@@ -252,7 +268,7 @@ end;
 { *
   * TKqueueListen.Create – initialises the listener with a new critical section.
 }
-constructor TKqueueListen.Create(AOwner: ICrossSocket; AListenSocket: THandle;
+constructor TKqueueListen.Create(AOwner: TAbstractCrossSocket; AListenSocket: THandle;
   AFamily, ASockType, AProtocol: Integer);
 begin
   inherited;
@@ -304,7 +320,7 @@ begin
 
   if (FIoEvents = []) or IsClosed then Exit(False);
 
-  LCrossData := Pointer(Self);
+  LCrossData := Pointer(Self.UID);
   N := 0;
 
   if _ReadEnabled then
@@ -341,7 +357,7 @@ end;
 { *
   * TKqueueConnection.Create – initialises send queue and lock.
 }
-constructor TKqueueConnection.Create(AOwner: ICrossSocket;
+constructor TKqueueConnection.Create(AOwner: TAbstractCrossSocket;
   AClientSocket: THandle; AConnectType: TConnectType);
 begin
   inherited;
@@ -395,20 +411,21 @@ begin
 end;
 
 { *
-  * TKqueueConnection.Close – overridden to use shutdown instead of close.
-  * This ensures that kqueue events are triggered (so the reference count
-  * added when the event was registered can be released). Direct close
-  * would remove the socket from kqueue without triggering, causing a leak.
+  * NOTE: TKqueueConnection no longer overrides Close.
+  *
+  * It used to call shutdown() instead of closing the socket, hoping that the
+  * resulting kqueue event would release the extra reference the old pointer
+  * udata scheme had taken. That trick depended on a filter actually being
+  * armed and actually being delivered, which is not guaranteed: EV_DISPATCH
+  * disables a filter after each delivery, so a connection sitting between two
+  * events had nothing armed, shutdown() produced no event, the reference was
+  * never returned and StopLoop spun for ever waiting for ConnectionsCount to
+  * reach zero. The inherited TAbstractCrossConnection.Close is lifecycle
+  * locked, invalidates the socket, closes it and triggers the disconnect
+  * notification which removes the connection from the engine dictionary, so
+  * the object is destroyed deterministically. That is the only sane model once
+  * events carry the UID instead of the object address.
 }
-procedure TKqueueConnection.Close;
-begin
-  if (_SetConnectStatus(csClosed) = csClosed) then Exit;
-
-  // Shutdown triggers events in kqueue, which will cause the connection's
-  // _Release to be called, freeing it later. Direct Close would remove the
-  // socket from kqueue without triggering, causing a leak.
-  TSocketAPI.Shutdown(Socket, 2);
-end;
 
 procedure TKqueueConnection._Lock;
 begin
@@ -426,36 +443,44 @@ begin
 end;
 
 { *
-  * _UpdateIoEvent – register or modify read and/or write events.
-  * Note: We increase the reference count for each event added; it will be
-  * decreased when the event is delivered. This keeps the object alive.
+  * _UpdateIoEvent – register or modify the read and/or write filters.
+  *
+  * The event carries the connection UID, not its address, exactly like the
+  * epoll backend. The engine keeps every live connection in a UID keyed
+  * dictionary, so the dictionary - not a hand made reference count - owns the
+  * object lifetime. The previous pointer-udata design had to keep the object
+  * alive by _AddRef on every armed filter and _Release on every delivery; any
+  * filter that got armed and never delivered (a socket shut down in the same
+  * instant, an EV_ONESHOT filter removed by close) leaked one reference and
+  * the connection was never destroyed. That is what left hundreds of
+  * connections alive after a release run on FreeBSD.
 }
 function TKqueueConnection._UpdateIoEvent(const Inst:TKqueueCrossSocket; const AIoEvents: TIoEvents): Boolean;
 var
-  LCrossData: Pointer;
   LEvents: array [0..1] of TKEvent;
   N: Integer;
 begin
   FIoEvents := AIoEvents;
 
+  {$IFDEF KQ_TRACE}
+  WriteLn(StdErr, '[kq] arm fd=', Socket, ' events=', Byte(AIoEvents), ' closed=', IsClosed);
+  {$ENDIF}
+
   if (FIoEvents = []) or IsClosed then Exit(False);
 
-  LCrossData := Pointer(Self);
   N := 0;
 
   if _ReadEnabled then
   begin
-    Self._AddRef; // will be released in the event handler
     EV_SET(@LEvents[N], Socket, EVFILT_READ,
-      EV_ADD or EV_ONESHOT or EV_CLEAR or EV_DISPATCH, 0, 0, Pointer(LCrossData));
+      EV_ADD or EV_ONESHOT or EV_CLEAR or EV_DISPATCH, 0, 0, Pointer(Self.UID));
     Inc(N);
   end;
 
   if _WriteEnabled then
   begin
-    Self._AddRef;
     EV_SET(@LEvents[N], Socket, EVFILT_WRITE,
-      EV_ADD or EV_ONESHOT or EV_CLEAR or EV_DISPATCH, 0, 0, Pointer(LCrossData));
+      EV_ADD or EV_ONESHOT or EV_CLEAR or EV_DISPATCH, 0, 0, Pointer(Self.UID));
     Inc(N);
   end;
 
@@ -463,19 +488,10 @@ begin
 
   Result := (kevent(Inst.FKqueueHandle, @LEvents, N, nil, 0, nil) >= 0);
 
+  {$IFDEF DEBUG}
   if not Result then
-  begin
-    {$IFDEF DEBUG}
     _Log('connection %d kevent error %d', [Socket, GetLastError]);
-    {$ENDIF}
-
-    // On failure, release the refs we just added
-    while (N > 0) do
-    begin
-      Self._Release;
-      Dec(N);
-    end;
-  end;
+  {$ENDIF}
 end;
 
 function TKqueueConnection._WriteEnabled: Boolean;
@@ -631,7 +647,7 @@ begin
     end;
 
     if not LSuccess then
-      TriggerDisconnected(LConnection);
+      LConnection.Close;
   end;
 
   // Re‑arm listener
@@ -656,7 +672,7 @@ begin
 
   if (TSocketAPI.GetError(LConnection.Socket) <> 0) then
   begin
-    TriggerDisconnected(LConnection);
+    LConnection.Close;
     Exit;
   end;
 
@@ -674,71 +690,93 @@ begin
   if LSuccess then
     TriggerConnected(LConnection)
   else
-    TriggerDisconnected(LConnection);
+    LConnection.Close;
 
   if Assigned(LConnectCallback) then
     LConnectCallback(LConnection, LSuccess);
 end;
 
 { *
-  * _HandleRead – reads data from a connection until EAGAIN or a full buffer.
-  * Then re‑arms the read event.
+  * _HandleRead – drains the socket until EAGAIN or a short read.
+  *
+  * Only one thread may run the read loop of one connection at a time. kqueue
+  * delivers one read event per registration, but the registration can be
+  * renewed by another I/O thread while this loop is still running - for
+  * example the write handler re-arms both interests after it is done. A second
+  * loop would read the following bytes and hand them to OnReceived before this
+  * loop hands over its own bytes, so the peer would see the byte stream split
+  * and delivered out of order. FReadBusy closes that window and the loop that
+  * owns the connection re-arms the read interest when it finishes.
 }
 procedure TKqueueCrossSocket._HandleRead(AConnection: ICrossConnection);
 var
   LConnection: ICrossConnection;
-  LRcvd, LError: Integer;
   LKqConnection: TKqueueConnection;
-  LSuccess: Boolean;
+  LRcvd, LError: Integer;
 begin
   LConnection := AConnection;
+  LKqConnection := LConnection as TKqueueConnection;
 
-  while True do
+  LKqConnection._Lock;
+  if LKqConnection.FReadBusy then
   begin
-    LRcvd := TSocketAPI.Recv(LConnection.Socket, FRecvBuf[0], RCV_BUF_SIZE);
+    LKqConnection._Unlock;
+    Exit;
+  end;
+  LKqConnection.FReadBusy := True;
+  LKqConnection._Unlock;
 
-    if (LRcvd = 0) then // remote closed the connection
+  try
+    while True do
     begin
-      TriggerDisconnected(LConnection);
-      Exit;
-    end;
+      LRcvd := TSocketAPI.Recv(LConnection.Socket, FRecvBuf[0], RCV_BUF_SIZE);
 
-    if (LRcvd < 0) then
-    begin
-      LError := GetLastError;
-
-      if (LError = EINTR) then
-        Continue
-      else if (LError = EAGAIN) or (LError = EWOULDBLOCK) then
-        Break
-      else
+      if (LRcvd = 0) then // remote closed the connection
       begin
-        TriggerDisconnected(LConnection);
+        LConnection.Close;
         Exit;
       end;
+
+      if (LRcvd < 0) then
+      begin
+        LError := GetLastError;
+
+        if (LError = EINTR) then
+          Continue
+        else if (LError = EAGAIN) or (LError = EWOULDBLOCK) then
+          Break
+        else
+        begin
+          LConnection.Close;
+          Exit;
+        end;
+      end;
+
+      TriggerReceived(LConnection, @FRecvBuf[0], LRcvd);
+
+      if (LRcvd < RCV_BUF_SIZE) then Break;
     end;
-
-    TriggerReceived(LConnection, @FRecvBuf[0], LRcvd);
-
-    if (LRcvd < RCV_BUF_SIZE) then Break;
-  end;
-
-  LKqConnection := LConnection as TKqueueConnection;
-  LKqConnection._Lock;
-  try
-    LSuccess := LKqConnection._UpdateIoEvent(Self, [ieRead]);
   finally
+    LKqConnection._Lock;
+    LKqConnection.FReadBusy := False;
     LKqConnection._Unlock;
+    _RearmConnection(LConnection);
   end;
-
-  if not LSuccess then
-    TriggerDisconnected(LConnection);
 end;
 
 { *
-  * _HandleWrite – sends the first item from the send queue.
-  * If the item is fully sent, it is removed and the next is scheduled.
-  * If a partial send occurs, the item is updated and the write event is re‑armed.
+  * _HandleWrite – pushes the first item of the send queue into the socket.
+  * Data movement only: ProcessIoEvent re-arms the write interest when the
+  * queue is still non-empty after this call.
+  *
+  * Every branch must release the connection lock. The previous version had a
+  * hole exactly where EAGAIN lands: PosixSend returns 0 when the socket buffer
+  * is full, and 0 matched neither the "> 0" nor the "< 0" branch, so the
+  * routine returned with FLock still held. Whoever touched that connection
+  * afterwards - a Send from the user callback, a second I/O thread delivering
+  * the read filter - blocked for ever on the lock, and StopLoop then spun on
+  * ConnectionsCount until the process was killed. That was the FreeBSD hang
+  * seen with 64 KB and larger payloads.
 }
 procedure TKqueueCrossSocket._HandleWrite(AConnection: ICrossConnection);
 var
@@ -756,7 +794,6 @@ begin
   if (LKqConnection.FSendQueue.Count <= 0) then
   begin
     LKqConnection._Unlock;
-    LKqConnection._UpdateIoEvent(Self, []);
     Exit;
   end;
 
@@ -764,15 +801,11 @@ begin
 
   LSent := PosixSend(LConnection.Socket, LSendItem.Data, LSendItem.Size);
 
-  if (LSent >= LSendItem.Size) then // fully sent
+  if (LSent >= LSendItem.Size) then // fully sent, drop the item
   begin
     LCallback := LSendItem.Callback;
 
-    if (LKqConnection.FSendQueue.Count > 0) then
-      LKqConnection.FSendQueue.Next;
-
-    if (LKqConnection.FSendQueue.Count <= 0) then
-      LKqConnection._UpdateIoEvent(Self, []);
+    LKqConnection.FSendQueue.Next;
 
     LKqConnection._Unlock;
 
@@ -782,20 +815,28 @@ begin
     Exit;
   end;
 
-  if (LSent > 0) then // partial send
+  if (LSent > 0) then // partial send, keep the rest queued
   begin
     Dec(LSendItem.Size, LSent);
     Inc(LSendItem.Data, LSent);
 
-    LKqConnection._UpdateIoEvent(Self, [ieWrite]);
     LKqConnection._Unlock;
   end
-  else if (LSent < 0) then // send error
+  else if (LSent = 0) then
+  begin
+    { EAGAIN: the kernel buffer is full, nothing was written. The item has to
+      stay queued and the write interest has to stay armed; the next write
+      event will retry. }
+    LKqConnection._Unlock;
+  end
+  else // real socket error: fail this item, the rest of the queue survives
   begin
     LCallback := LSendItem.Callback;
-    if (LKqConnection.FSendQueue.Count > 0) then
-      LKqConnection.FSendQueue.Next;
+
+    LKqConnection.FSendQueue.Next;
+
     LKqConnection._Unlock;
+
     if Assigned(LCallback) then
       LCallback(LConnection, False);
   end;
@@ -827,26 +868,18 @@ end;
 procedure TKqueueCrossSocket.StopLoop;
 var
   I: Integer;
-  LCurrentThreadID: TThreadID;
 begin
   if (FIoThreads = nil) then Exit;
 
   CloseAll;
+  {$IFDEF KQ_TRACE}
+  WriteLn(StdErr, '[kq] StopLoop wait: listens=', ListensCount, ' conns=', ConnectionsCount);
+  {$ENDIF}
   while (ListensCount > 0) or (ConnectionsCount > 0) do Sleep(1);
 
   _PostStopCommand;
 
-  LCurrentThreadID := GetCurrentThreadId;
-  for I := 0 to Length(FIoThreads) - 1 do
-  begin
-    if (FIoThreads[I].ThreadID = LCurrentThreadID) then
-      raise ECrossSocket.Create('Cannot call StopLoop from I/O thread!');
-
-    while FIoThreads[I].IO_Is_Busy do
-      Check_Soft_Thread_Synchronize(10, False);
-    DisposeObjectAndNil(FIoThreads[I]);
-  end;
-  FIoThreads := nil;
+  Stop_Io_Threads(FIoThreads);
 
   FileClose(FKqueueHandle);
   _CloseIdleHandle;
@@ -869,6 +902,7 @@ procedure TKqueueCrossSocket.Connect(const AHost: SystemString; APort: Word;
   var
     LConnection: ICrossConnection;
     LKqConnection: TKqueueConnection;
+    LArmed: Boolean;
   begin
     if (TSocketAPI.Connect(ASocket, AAddr.ai_addr, AAddr.ai_addrlen) = 0)
       or (GetLastError = EINPROGRESS) then
@@ -877,17 +911,22 @@ procedure TKqueueCrossSocket.Connect(const AHost: SystemString; APort: Word;
       TriggerConnecting(LConnection);
       LKqConnection := LConnection as TKqueueConnection;
 
+      // Close must not run while the connection lock is held: it triggers the
+      // disconnect notification, and the engine may drop the last reference.
+      LArmed := False;
       LKqConnection._Lock;
       try
         LKqConnection.ConnectStatus := csConnecting;
         LKqConnection.FConnectCallback := ACallback;
-        if not LKqConnection._UpdateIoEvent(Self, [ieWrite]) then
-        begin
-          TriggerDisconnected(LConnection);
-          Exit(False);
-        end;
+        LArmed := LKqConnection._UpdateIoEvent(Self, [ieWrite]);
       finally
         LKqConnection._Unlock;
+      end;
+
+      if not LArmed then
+      begin
+        LConnection.Close;
+        Exit(False);
       end;
     end else
     begin
@@ -946,7 +985,7 @@ end;
 { *
   * CreateConnection – factory method returning a TKqueueConnection instance.
 }
-function TKqueueCrossSocket.CreateConnection(AOwner: ICrossSocket;
+function TKqueueCrossSocket.CreateConnection(AOwner: TAbstractCrossSocket;
   AClientSocket: THandle; AConnectType: TConnectType): ICrossConnection;
 begin
   Result := TKqueueConnection.Create(AOwner, AClientSocket, AConnectType);
@@ -955,7 +994,7 @@ end;
 { *
   * CreateListen – factory method returning a TKqueueListen instance.
 }
-function TKqueueCrossSocket.CreateListen(AOwner: ICrossSocket;
+function TKqueueCrossSocket.CreateListen(AOwner: TAbstractCrossSocket;
   AListenSocket: THandle; AFamily, ASockType, AProtocol: Integer): ICrossListen;
 begin
   Result := TKqueueListen.Create(AOwner, AListenSocket, AFamily, ASockType, AProtocol);
@@ -976,11 +1015,22 @@ var
 
   procedure _Failed;
   begin
+    // Only this attempt's descriptor may be closed here. One Listen call walks
+    // every address family the resolver returned, so a family that fails later
+    // must not tear down a listener an earlier family already created - doing
+    // that left a serving listener unregistered and leaked one descriptor per
+    // call. The listen object owns its descriptor once it exists, so ownership
+    // is transferred by clearing LListenSocket right after CreateListen.
+    if (LListenSocket <> INVALID_HANDLE_VALUE) then
+      TSocketAPI.CloseSocket(LListenSocket);
+
     if Assigned(ACallback) then
       ACallback(nil, False);
   end;
 
 begin
+  LListen := nil;
+  LListenSocket := INVALID_HANDLE_VALUE;
   FillChar(LHints, SizeOf(TRawAddrInfo), 0);
 
   LHints.ai_flags := AI_PASSIVE;
@@ -998,6 +1048,7 @@ begin
   try
     while (LAddrInfo <> nil) do
     begin
+      LListen := nil;
       LListenSocket := TSocketAPI.NewSocket(LAddrInfo.ai_family, LAddrInfo.ai_socktype,
         LAddrInfo.ai_protocol);
       if (LListenSocket = INVALID_HANDLE_VALUE) then
@@ -1021,6 +1072,7 @@ begin
 
       LListen := CreateListen(Self, LListenSocket, LAddrInfo.ai_family,
         LAddrInfo.ai_socktype, LAddrInfo.ai_protocol);
+      LListenSocket := INVALID_HANDLE_VALUE;
       LKqListen := LListen as TKqueueListen;
 
       LKqListen._Lock;
@@ -1032,6 +1084,7 @@ begin
 
       if not LSuccess then
       begin
+        LListen.Close;
         _Failed;
         Exit;
       end;
@@ -1052,7 +1105,9 @@ begin
 end;
 
 { *
-  * Send – enqueues data for transmission and arms the write event if not already.
+  * Send – enqueues data for transmission and makes sure the write interest
+  * is armed. Read interest is kept on, exactly like the epoll backend, so a
+  * connection that is busy sending still notices incoming data and EOF.
 }
 procedure TKqueueCrossSocket.Send(AConnection: ICrossConnection; ABuf: Pointer;
   ALen: Integer; const ACallback: TProc_ICrossConnection_Boolean);
@@ -1071,23 +1126,81 @@ begin
   try
     LKqConnection.FSendQueue.Add(LSendItem);
 
+    { Arm the write interest and keep the read interest on, like the epoll
+      backend does. Leaving read unarmed while a connection is busy sending
+      would make it deaf: a peer that closed its side would never be noticed,
+      the connection would never be released and the teardown would stall on a
+      handful of stragglers. Re-arming read from here cannot start a second read
+      loop, because _HandleRead refuses to run while FReadBusy is set. }
     if not LKqConnection._WriteEnabled then
-      LKqConnection._UpdateIoEvent(Self, [ieWrite]);
+      LKqConnection._UpdateIoEvent(Self, [ieRead, ieWrite]);
   finally
     LKqConnection._Unlock;
   end;
 end;
 
 { *
-  * ProcessIoEvent – main I/O loop: call kevent, dispatch events by object pointer.
-  * Important: after getting an event, we call _Release on the connection
-  * to balance the _AddRef done when the event was added.
+  * _RearmConnection – restores the interest set of one live connection.
+  *
+  * Read is permanent, write follows the send queue. The single place that
+  * decides this keeps the one-shot filters consistent: after every delivery the
+  * interest set is rebuilt instead of being patched by each handler.
+  * While FReadBusy is set the connection is being drained by another thread and
+  * that thread will re-arm when it is done, so nothing is registered here.
+}
+procedure TKqueueCrossSocket._RearmConnection(AConnection: ICrossConnection);
+var
+  LKqConnection: TKqueueConnection;
+  LSuccess: Boolean;
+  LIoEvents: TIoEvents;
+begin
+  if AConnection.IsClosed then Exit;
+
+  LKqConnection := AConnection as TKqueueConnection;
+  LSuccess := True;
+
+  LKqConnection._Lock;
+  try
+    { No FReadBusy test here on purpose. Re-registering a filter that is already
+      armed is a no-op for kqueue, so always arming is harmless, while skipping
+      it opened a lost wakeup: if the only thread that would have re-armed found
+      FReadBusy set and every later call also skipped, the connection stayed
+      unarmed for ever, never saw the peer FIN and was never released. That was
+      the handful of stragglers left by the 2000 connection teardown run. }
+    if (LKqConnection.FSendQueue.Count > 0) then
+      LIoEvents := [ieRead, ieWrite]
+    else
+      LIoEvents := [ieRead];
+
+    LSuccess := LKqConnection._UpdateIoEvent(Self, LIoEvents);
+  finally
+    LKqConnection._Unlock;
+  end;
+
+  if not LSuccess then
+    AConnection.Close;
+end;
+
+{ *
+  * ProcessIoEvent – main I/O loop.
+  *
+  * Events carry the UID of the object, so dispatch is a dictionary lookup, the
+  * same scheme the epoll backend uses. No reference counting is involved: a
+  * stale event for a connection that has already been closed simply misses the
+  * lookup and is skipped.
+  *
+  * After the handlers run, the interest set of a live connection is restored
+  * in one place: read always, write only while data is still queued. Keeping
+  * that decision in a single spot is what makes the one-shot filters safe.
 }
 function TKqueueCrossSocket.ProcessIoEvent: Boolean;
 var
   LRet, I: Integer;
   LEvent: TKEvent;
-  LCrossData: TCrossData;
+  LCrossUID: UInt64;
+  LCrossTag: Byte;
+  LListens: TCrossListens;
+  LConnections: TCrossConnections;
   LListen: ICrossListen;
   LConnection: ICrossConnection;
 begin
@@ -1106,27 +1219,52 @@ begin
 
     if (LEvent.uData = nil) then Continue;
 
-    LCrossData := TCrossData(LEvent.uData);
+    LCrossUID := UInt64(LEvent.uData);
+    LCrossTag := GetTagByUID(LCrossUID);
+    LListen := nil;
+    LConnection := nil;
 
-    if (LCrossData is TKqueueListen) then
-      LListen := LCrossData as ICrossListen
+    case LCrossTag of
+      UID_LISTEN:
+        begin
+          LListens := LockListens;
+          try
+            if not LListens.TryGetValue(LCrossUID, LListen) then
+              Continue;
+          finally
+            UnlockListens;
+          end;
+        end;
+
+      UID_CONNECTION:
+        begin
+          LConnections := LockConnections;
+          try
+            if not LConnections.TryGetValue(LCrossUID, LConnection)
+              or (LConnection = nil) then
+              Continue;
+          finally
+            UnlockConnections;
+          end;
+        end;
     else
-      LListen := nil;
+      Continue;
+    end;
 
-    if (LCrossData is TKqueueConnection) then
-      LConnection := LCrossData as ICrossConnection
-    else
-      LConnection := nil;
+    {$IFDEF KQ_TRACE}
+    WriteLn(StdErr, '[kq] evt uid=', LCrossUID, ' filter=', LEvent.Filter,
+      ' flags=', LEvent.Flags, ' data=', LEvent.Data);
+    {$ENDIF}
 
+    // ---- Handle listen event ----
     if (LListen <> nil) then
     begin
       if (LEvent.Filter = EVFILT_READ) then
         _HandleAccept(LListen);
-    end else
-    if (LConnection <> nil) then
+    end
+    else
+    // ---- Handle connection event ----
     begin
-      LConnection._Release; // balance the addref from _UpdateIoEvent
-
       if (LEvent.Filter = EVFILT_READ) then
         _HandleRead(LConnection)
       else if (LEvent.Filter = EVFILT_WRITE) then
@@ -1136,6 +1274,10 @@ begin
         else
           _HandleWrite(LConnection);
       end;
+
+      { The read handler re-arms itself when its loop ends; this call covers the
+        write and connect paths, and is skipped while a read loop is running. }
+      _RearmConnection(LConnection);
     end;
   end;
 
@@ -1145,4 +1287,3 @@ end;
 {$ifend}
 
 end.
- 

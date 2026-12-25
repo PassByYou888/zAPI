@@ -1,4 +1,4 @@
-(*
+ï»¿(*
 MIT License
 
 Copyright (c) 2026 by.LaoZhang qq600585
@@ -428,11 +428,11 @@ type
   // Cached version of the database manager: improves performance by caching headers, blocks, items and fields
   TObjectDataManagerOfCache = class(TObjectDataManager)
   protected
-    FHeaderCache: TInt64HashPointerList; // Cache for headers (metadata) ¨C assigned in DoOpenBefore
-    FItemBlockCache: TInt64HashPointerList; // Cache for item data blocks ¨C assigned in DoOpenBefore
-    FItemCache: TInt64HashPointerList; // Cache for item records ¨C assigned in DoOpenBefore
-    FFieldCache: TInt64HashPointerList; // Cache for field records ¨C assigned in DoOpenBefore
-    FPrepareWritePool: TInt64HashObjectList; // Pool of prepared write buffers (for crash-safe flush) ¨C assigned in DoOpenBefore
+    FHeaderCache: TInt64HashPointerList; // Cache for headers (metadata) ï¿½C assigned in DoOpenBefore
+    FItemBlockCache: TInt64HashPointerList; // Cache for item data blocks ï¿½C assigned in DoOpenBefore
+    FItemCache: TInt64HashPointerList; // Cache for item records ï¿½C assigned in DoOpenBefore
+    FFieldCache: TInt64HashPointerList; // Cache for field records ï¿½C assigned in DoOpenBefore
+    FPrepareWritePool: TInt64HashObjectList; // Pool of prepared write buffers (for crash-safe flush) ï¿½C assigned in DoOpenBefore
 
     // Memory free procedures for cache entries
     procedure HeaderCache_DataFreeProc(p: Pointer);
@@ -444,7 +444,7 @@ type
     // Check if a position is eligible for prepare-write (i.e., inside a reliable stream and writable)
     function CheckPreapreWrite(fPos: Int64): Boolean;
 
-    // Callback for header deletion ¨C removes from caches
+    // Callback for header deletion ï¿½C removes from caches
     procedure DeleteHeaderProc(fPos: Int64);
 
     // Prepare and write header to cache and pool
@@ -462,7 +462,7 @@ type
     procedure ItemWriteProc(fPos: Int64; var wVal: TItem);
     procedure ItemReadProc(fPos: Int64; var rVal: TItem; var Done: Boolean);
 
-    // For item record (only the data part) ¨C separate from header
+    // For item record (only the data part) ï¿½C separate from header
     procedure PrepareOnlyItemRecWriteProc(fPos: Int64; var wVal: TItem; var Done: Boolean);
     procedure OnlyItemRecWriteProc(fPos: Int64; var wVal: TItem);
     procedure OnlyItemRecReadProc(fPos: Int64; var rVal: TItem; var Done: Boolean);
@@ -482,7 +482,7 @@ type
     procedure TMDBWriteProc(fPos: Int64; const wVal: PObjectDataHandle);
     procedure TMDBReadProc(fPos: Int64; const rVal: PObjectDataHandle; var Done: Boolean);
 
-    // Hook called before opening ¨C initializes caches
+    // Hook called before opening ï¿½C initializes caches
     procedure DoOpenBefore; override;
 
   public
@@ -499,9 +499,9 @@ type
   // Manager for multiple database instances (marshal)
   TObjectDataMarshal = class(TCore_Object_Intermediate)
   protected
-    FID: Byte; // Default item ID for new databases ¨C set by constructor
-    FLibList: TCore_Strings; // List of database filenames and associated objects ¨C managed internally
-    FUseWildcard: Boolean; // Whether to use wildcard matching for Name lookup ¨C default True
+    FID: Byte; // Default item ID for new databases ï¿½C set by constructor
+    FLibList: TCore_Strings; // List of database filenames and associated objects ï¿½C managed internally
+    FUseWildcard: Boolean; // Whether to use wildcard matching for Name lookup ï¿½C default True
     function GetItems(aIndex: Integer): TObjectDataManager;
     function GetNames(Name_: SystemString): TObjectDataManager;
     procedure SetItems(aIndex: Integer; const Value: TObjectDataManager);
@@ -3534,4 +3534,3 @@ if Internal_ObjectDataMarshal <> nil then
   end;
 
 end.
- 

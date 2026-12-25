@@ -1,4 +1,4 @@
-﻿(*
+(*
 MIT License
 
 Copyright (c) 2026 by.LaoZhang qq600585
@@ -543,6 +543,10 @@ type
     { * Runs the unit test suite for TSafe_Flush_Stream. }
     class procedure Test();
   end;
+
+var
+  { diagnostic: number of TSafe_Flush_Stream.Flush calls that wrote a snapshot }
+  Safe_Flush_Write_Count: Int64;
 
 implementation
 
@@ -1189,11 +1193,8 @@ begin
           Source_IO.Size := FHistory.Last^.Data.FMax_Pos;
       FHistory.Last^.Data.Flush_To_Stream_And_Clear_Buffer(Source_IO);
 
-{$IFDEF MSWINDOWS}
-      if FWait_Hardware then
-        if Source_IO is TCore_FileStream then
-            FlushFileBuffers(TCore_FileStream(Source_IO).Handle);
-{$ENDIF MSWINDOWS}
+    if FWait_Hardware then
+        umlStreamSyncHardware(Source_IO);
       with FHistory.Repeat_ do
         repeat
             Queue^.Data.Clear;
@@ -1248,11 +1249,8 @@ begin
             end;
         until not Next;
 
-{$IFDEF MSWINDOWS}
-      if FWait_Hardware then
-        if Source_IO is TCore_FileStream then
-            FlushFileBuffers(TCore_FileStream(Source_IO).Handle);
-{$ENDIF MSWINDOWS}
+    if FWait_Hardware then
+        umlStreamSyncHardware(Source_IO);
       with FHistory.Repeat_ do
         repeat
             Queue^.Data.Clear;
@@ -1360,6 +1358,7 @@ end;
 procedure TSafe_Flush_Stream.Flush;
 var
   bak_pos: Int64;
+  snap_name: TPascalString;
 begin
   if not FIsWrite then
       exit;
@@ -1376,9 +1375,13 @@ begin
 
   FCritical.Lock;
   try
+    inc(Safe_Flush_Write_Count);
     // Save .~SafeFlush
     FFragment_Space.Sort();
-    FFragment_Space.Save_To_File(FFileName + PFormat('.~SafeFlush(%d)', [FFlush_Num]));
+    snap_name := FFileName + PFormat('.~SafeFlush(%d)', [FFlush_Num]);
+    FFragment_Space.Save_To_File(snap_name);
+    // snapshot must be durable before the main file is touched
+    umlFileSyncHardware(snap_name);
     inc(FFlush_Num);
 
     // write modifyciation
@@ -1389,11 +1392,8 @@ begin
     Source_IO.Position := bak_pos;
     FFragment_Space.Clear;
 
-{$IFDEF MSWINDOWS}
     if FWait_Hardware then
-      if Source_IO is TCore_FileStream then
-          FlushFileBuffers(TCore_FileStream(Source_IO).Handle);
-{$ENDIF MSWINDOWS}
+        umlStreamSyncHardware(Source_IO);
     // save to history
     FFragment_Space.On_Get_Fragment := nil;
     FHistory.Add(FFragment_Space);
@@ -1509,4 +1509,3 @@ begin
 end;
 
 end.
- 

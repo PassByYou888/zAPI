@@ -284,4 +284,3 @@ initialization
 RegisterC40('RandSeed', TC40_RandSeed_Service, TC40_RandSeed_Client);
 
 end.
- 

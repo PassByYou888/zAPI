@@ -1,4 +1,27 @@
 (*
+MIT License
+
+Copyright (c) 2026 by.LaoZhang qq600585
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+*)
+(*
   paper: Mersenne Twister: A 623-dimensionallyequidistributed uniformpseudorandom number generator
   post by 2002
 
@@ -56,11 +79,19 @@ end;
 procedure TMT19937Core.BuildMT(Seed_: Integer);
 var
   i: Integer;
+  u: Cardinal;
 begin
   MT[0] := Integer(Seed_);
   for i := 1 to MT19937N - 1 do
     begin
-      MT[i] := 1812433253 * (MT[i - 1] xor (MT[i - 1] shr 30)) + i;
+      { MT19937 is defined modulo 2^32.  Signed Integer arithmetic overflowed
+        here and raised ERangeError when the caller compiled with range checks
+        (Delphi default), while FPC wrapped silently.  Compute in LongWord and
+        store with Move: a LongWord-to-Integer cast still raised on Delphi. }
+      u := Cardinal(1812433253) *
+        (Cardinal(MT[i - 1]) xor (Cardinal(MT[i - 1]) shr 30)) +
+        Cardinal(i);
+      CopyPtr(@u, @MT[i], SizeOf(u));
       { See Knuth TAOCP Vol2. 3rd Ed. P.106 for multiplier. }
       { In the previous versions, MSBs of the seed affect }
       { only MSBs of the array mt[]. }
